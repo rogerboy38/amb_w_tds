@@ -444,11 +444,19 @@ function show_lot_hold_line(frm) {
         args: { lot: frm.doc.batch_reference },
         quiet: true,
         callback: (r) => {
-            if (!r.message) return;
-            const text = r.message === frm.doc.batch_reference
-                ? __("Lot record {0} is on a hand hold: its stock cannot leave until the hold is lifted. This certificate's state is not changed by the hold.", [frappe.utils.escape_html(r.message)])
-                : __("Lot record {0}, above this certificate's lot record {1}, is on a hand hold: its stock cannot leave until the hold is lifted. This certificate's state is not changed by the hold.", [frappe.utils.escape_html(r.message), frappe.utils.escape_html(frm.doc.batch_reference)]);
-            frm.dashboard.set_headline_alert(text, "orange");
+            const line = r.message || {};
+            if (!line.is_held) return;
+            const tail = __("Its stock cannot leave until the hold is lifted. This certificate's state is not changed by the hold.");
+            let text;
+            if (!line.held) {
+                // TASKS-419 (decision 417): held, but the user may not read the held record: no name
+                text = __("This certificate's lot record, or a record above it, is on a hand hold.");
+            } else if (line.held === frm.doc.batch_reference) {
+                text = __("Lot record {0} is on a hand hold.", [frappe.utils.escape_html(line.held)]);
+            } else {
+                text = __("Lot record {0}, above this certificate's lot record {1}, is on a hand hold.", [frappe.utils.escape_html(line.held), frappe.utils.escape_html(frm.doc.batch_reference)]);
+            }
+            frm.dashboard.set_headline_alert(text + " " + tail, "orange");
         },
     });
 }

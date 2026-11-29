@@ -1,5 +1,13 @@
 # Changelog
 
+## 13.12.28 — 2026-11
+
+**One endpoint and two form scripts; no DocType change, no migrate.** Restart, `bench --site <site> clear-cache`, assets.
+
+### Decision 417 (TASKS-419)
+- `amb_w_tds.api.lot_hold.held_record_of(lot)` now answers `{"is_held", "held"}`: it always says whether the certificate's lot record (or a record above it) is on a hand hold, and names the held record only when the user may read that record. amb_w_spc's `lot_quality.hold_line` decides, record by record; this endpoint no longer gates on reading the lot, and never raises a permission error. With an amb_w_spc from before TASKS-419 it falls back to `held_record` (a name or nothing). The two certificate forms show a nameless line ("This certificate's lot record, or a record above it, is on a hand hold.") when there is no name. **Goes with amb_w_spc of the same task** (an older form script reads the old answer shape).
+- Tests: `tests/test_lot_hold_line_414.py`.
+
 ## 13.12.27 — 2026-11
 
 **Form scripts and one read-only endpoint; no DocType change, no migrate.** A backend restart and `bench --site <site> clear-cache` (and the assets, for the two form scripts).
