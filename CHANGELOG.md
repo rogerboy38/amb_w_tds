@@ -1,5 +1,13 @@
 # Changelog
 
+## 13.12.27 — 2026-11
+
+**Form scripts and one read-only endpoint; no DocType change, no migrate.** A backend restart and `bench --site <site> clear-cache` (and the assets, for the two form scripts).
+
+### Decision 401 (TASKS-414 Part B.2)
+- **"Lot is on a hand hold" on COA AMB and COA AMB2.** When the certificate's lot record, or a record above it, is on a hand hold (amb_w_spc's Quality Hold), the form shows a read-only orange line naming the held record and saying that the certificate's state is not changed by the hold. New whitelisted `amb_w_tds.api.lot_hold.held_record_of(lot)`: it asks amb_w_spc's `lot_quality.held_record`, looked up when called, and answers nothing when amb_w_spc is not installed (or has no such function) or the user may not read the lot record. Writes nothing.
+- Tests: `tests/test_lot_hold_line_414.py`.
+
 ## 13.12.26 — 2026-11
 
 **Two DocType JSONs (`coa_amb.json`, `coa_amb2.json`).** **`bench migrate` is needed** (the two DocTypes are synced; no new column), then a backend restart and `bench --site <site> clear-cache`.

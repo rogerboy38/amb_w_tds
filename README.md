@@ -233,6 +233,7 @@ Phase F line.
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| 13.12.27 | 2026-11 | A read-only "lot is on a hand hold" line on both certificate forms (decision 401); no migrate. |
 | 13.12.26 | 2026-11 | No Duplicate on the certificate forms ("Hide Copy", decision 352); the filler description and the 13.12.25 changelog line fixed (decision 354). Migrate. |
 | 13.12.25 | 2026-11 | Both certificates: an Amend starts "Filled By (all)" with its original's stored list and stored filler (read from the database; an unreadable original refuses the save), so the original filler cannot approve the amendment; a Duplicate starts empty (decision 349). Item: a new variant takes its template's "Allow Sales" once, on insert only (new `before_insert` hook, `item_variant_sales`), on or off the Item Variant Settings copy list, which is not changed (decision 350). **No migrate**: restart + clear-cache. TASKS-397. |
 | 13.12.24 | 2026-11 | Both certificates: `fillers_since_draft` is never emptied for the certificate's whole life (entering Draft no longer resets it; an amendment starts its own); its label is now "Filled By (all)" and the refusal no longer says "since Draft" (decision 340). COA AMB's share no longer calls `create_quality_audit` and `update_product_quality_status` (an Error Log each at every share); both kept for decision 299's task; COA AMB2's `on_submit` drops them too, never reached (decision 341). Label change: **`bench migrate`**; same amb_w_spc as 13.12.23. TASKS-391. |

@@ -6,6 +6,7 @@ frappe.ui.form.on('COA AMB2', {
         setup_coa_buttons(frm);
         apply_coa_filters(frm);
         show_coa_indicators(frm);
+        show_lot_hold_line(frm);  // TASKS-414 Part B.2 (decision 401)
         
         // ============================================================
         // 117A FIX: Ensure save button is always visible and enabled
@@ -432,4 +433,22 @@ function validate_test_result(frm, row) {
             }
         }
     }
+}
+
+// TASKS-414 Part B.2 (decision 401): a read-only line when the certificate's lot record, or a record above it, is
+// on a hand hold. The hold changes only the lot record; this certificate's state, approval and sharing are unchanged.
+function show_lot_hold_line(frm) {
+    if (!frm.doc.batch_reference) return;
+    frappe.call({
+        method: "amb_w_tds.api.lot_hold.held_record_of",
+        args: { lot: frm.doc.batch_reference },
+        quiet: true,
+        callback: (r) => {
+            if (!r.message) return;
+            const text = r.message === frm.doc.batch_reference
+                ? __("Lot record {0} is on a hand hold: its stock cannot leave until the hold is lifted. This certificate's state is not changed by the hold.", [frappe.utils.escape_html(r.message)])
+                : __("Lot record {0}, above this certificate's lot record {1}, is on a hand hold: its stock cannot leave until the hold is lifted. This certificate's state is not changed by the hold.", [frappe.utils.escape_html(r.message), frappe.utils.escape_html(frm.doc.batch_reference)]);
+            frm.dashboard.set_headline_alert(text, "orange");
+        },
+    });
 }
