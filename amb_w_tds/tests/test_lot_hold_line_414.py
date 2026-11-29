@@ -22,6 +22,7 @@ def fake(
 	older=None,
 	older_raises=False,
 	has=("hold_line", "held_record"),
+	line_raises=False,
 ):
 	"""line: what the lot app's `hold_line` answers; older: what an older lot app's `held_record` answers."""
 	f = mock.MagicMock()
@@ -31,6 +32,8 @@ def fake(
 
 	def hold_line(lot):
 		calls.append(("hold_line", lot))
+		if line_raises:
+			raise PermissionError_()
 		return line
 
 	def held_record(lot):
@@ -94,6 +97,11 @@ class TestTheEndpoint(unittest.TestCase):
 		self.assertEqual(
 			out, {"is_held": False, "held": None}
 		)  # the older function throws without read: no line
+
+	def test_the_lot_app_of_tasks_414_whose_hold_line_refuses_a_user_without_read_on_the_lot(self):
+		"""Review finding 1: that lot app's `hold_line` throws a permission error; the form gets no line, no error."""
+		out, calls, _f = ask(line_raises=True)
+		self.assertEqual((out, calls), ({"is_held": False, "held": None}, [("hold_line", "LOT-C")]))
 
 	def test_the_lot_app_is_never_imported_at_module_load(self):
 		import inspect
