@@ -33,7 +33,12 @@ def held_record_of(lot=None):
 		return dict(NOT_HELD)
 	hold_line = _lot_app(HOLD_LINE)
 	if hold_line:
-		line = hold_line(lot) or {}
+		# TASKS-419 review, finding 1: the lot app of TASKS-414 already has a `hold_line`, which REFUSES a user who
+		# may not read the lot; that refusal is "nothing to show" here, as it was before, never an error on the form
+		try:
+			line = hold_line(lot) or {}
+		except frappe.PermissionError:
+			return dict(NOT_HELD)
 		if "is_held" in line:
 			return {"is_held": bool(line.get("is_held")), "held": line.get("held") or None}
 	# an older lot app: its answer is the held record's name, given only to a user who may read the lot
