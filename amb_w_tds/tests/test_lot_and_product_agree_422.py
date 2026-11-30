@@ -1,8 +1,8 @@
 """TASKS-422 item C (tds), DB-free: decision 431, lot and product must agree.
 
 A certificate (COA AMB and COA AMB2) names a lot only when the lot's item is the certificate's product or belongs to
-the same template. The lot's item is the lot record's `item_to_manufacture` (the Work Order's production item), else
-its `current_item_code`; the record's `item_code` (fetched from the record's specification) is not read. A lot
+the same template. The lot's item is read from BOTH `current_item_code` and `item_to_manufacture` (the Work Order's production item):
+a record whose two items are not of one template is refused; the record's `item_code` (fetched from the record's specification) is not read. A lot
 record without an item is refused. Judged on every save, so at each workflow step; not in the save that takes a
 stored certificate back to Draft.
 
@@ -25,7 +25,7 @@ TEMPLATES = {
 	"POWDER-1-LAB": "TEMPLATE-B",
 }
 ANOTHER = {"MIX-1": "POWDER-1-LAB", "POWDER-1": "MIX-1-LAB"}
-NO_ITEM = "names no item (its Work Order item is empty)"
+NO_ITEM = "names no item (its Current Item Code and its Item to Manufacture are both empty)"
 
 
 def lot(item, **kw):
@@ -160,22 +160,38 @@ class TestWhichFieldOfTheLotIsItsItem(unittest.TestCase):
 					self.assertIn(f"{doctype} COA-1: lot {LOT} {NO_ITEM}", refusal or "")
 					self.assertIn(f"a lot of product {product}", refusal)
 
-	def test_the_current_item_is_read_only_when_the_work_order_item_is_empty(self):
+	def test_either_field_alone_is_the_lots_item(self):
 		for doctype, product in BOTH:
 			with self.subTest(doctype=doctype):
-				fallback = db(None, current_item_code=product)
-				self.assertIsNone(save(cert(doctype, product, batch_reference=LOT), db=fallback)[0])
-				wrong_fallback = db("", current_item_code=ANOTHER[product])
+				only_current = db(None, current_item_code=product)
+				self.assertIsNone(save(cert(doctype, product, batch_reference=LOT), db=only_current)[0])
+				wrong_current = db("", current_item_code=ANOTHER[product])
 				self.assertIn(
 					another(product, ANOTHER[product]),
-					save(cert(doctype, product, batch_reference=LOT), db=wrong_fallback)[0] or "",
+					save(cert(doctype, product, batch_reference=LOT), db=wrong_current)[0] or "",
 				)
-				# both filled and different: the Work Order's item decides
-				both = db(ANOTHER[product], current_item_code=product)
-				self.assertIn(
-					another(product, ANOTHER[product]),
-					save(cert(doctype, product, batch_reference=LOT), db=both)[0] or "",
+				only_work_order_item = db(product, current_item_code=None)
+				self.assertIsNone(
+					save(cert(doctype, product, batch_reference=LOT), db=only_work_order_item)[0]
 				)
+
+	def test_two_items_of_different_templates_on_the_lot_are_refused_naming_both_fields(self):
+		"""Review finding 2: the lot app reads the current item first, this app read the Work Order's item first;
+		neither is guessed. Whichever of the two is the product, the record is refused."""
+		for doctype, product in BOTH:
+			for wo_item, current in ((ANOTHER[product], product), (product, ANOTHER[product])):
+				with self.subTest(doctype=doctype, wo_item=wo_item):
+					both = db(wo_item, current_item_code=current)
+					said = save(cert(doctype, product, batch_reference=LOT), db=both)[0] or ""
+					self.assertIn("names two items that are not of one template", said)
+					self.assertIn(f"Current Item Code {current} and Item to Manufacture {wo_item}", said)
+					self.assertIn(f"product {product}", said)
+
+	def test_two_items_of_one_template_on_the_lot_are_one_family_and_judged_as_such(self):
+		for doctype, product in BOTH:
+			with self.subTest(doctype=doctype):
+				same = db(product, current_item_code=product)
+				self.assertIsNone(save(cert(doctype, product, batch_reference=LOT), db=same)[0])
 
 	def test_the_specifications_item_code_on_the_lot_is_not_read(self):
 		for doctype, product in BOTH:
@@ -200,7 +216,7 @@ class TestWhichFieldOfTheLotIsItsItem(unittest.TestCase):
 						return super().get_value(doctype, name, fields, as_dict=as_dict)
 
 				with site(db=Recording(lots=lot("MIX-1")), level_field=has_field):
-					self.assertEqual(rules.lot_item(LOT), "MIX-1")
+					self.assertEqual(rules.lot_items(LOT), ["MIX-1"])
 				self.assertEqual(asked, [("Batch AMB", fields)])
 		self.assertEqual(
 			(rules.LOT_ITEM_FIELD, rules.LOT_CURRENT_ITEM_FIELD, rules.ITEM_TEMPLATE_FIELD),

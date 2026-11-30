@@ -134,6 +134,9 @@ class TestTheAmendmentStartsUnapproved(unittest.TestCase):
 				if doctype in rules.SIGNED_CERTIFICATES:
 					self.assertIsNone(d.signed_by)
 				self.assertIsNone(d.get(rules.STATE_FIELD[doctype]))
+				# review finding 7: the number too, although `before_save` (the controllers' `set_coa_number`) is
+				# skipped under that flag: the amendment never keeps the original's number
+				self.assertEqual(d.coa_number, AMENDMENT)
 
 	def test_the_copied_state_is_emptied_so_the_framework_gives_the_first_state(self):
 		for doctype in BOTH:

@@ -86,7 +86,7 @@ SHARED_STATE = {"COA AMB": "Certificate Shared"}
 # Order's item (`item_to_manufacture`, what the lot picker shows).
 LOT_WORK_ORDER_FIELD = "work_order_ref"
 LOT_ITEM_FIELD = "item_to_manufacture"
-# TASKS-422 item C (decision 431): read only when `item_to_manufacture` is empty (see `lot_item`).
+# TASKS-422 item C (decision 431): the lot record's other item field; both are read (see `lot_items`).
 LOT_CURRENT_ITEM_FIELD = "current_item_code"
 ITEM_TEMPLATE_FIELD = "variant_of"
 DRAFT = "Draft"
@@ -1211,24 +1211,31 @@ def refuse_lot_level(doc):
 		frappe.throw(lot_level_refusal(lot, level), title=_("Lot level"))
 
 
-def lot_item(lot):
-	"""TASKS-422 item C (decision 431): the item of a lot record, or None when the record cannot be read; "" when it
-	names none.
+def lot_items(lot):
+	"""TASKS-422 item C (decision 431): the item or items a lot record names, or None when the record cannot be
+	read; [] when it names none.
 
-	It is the record's `item_to_manufacture`: the production item of the lot's Work Order, which the framework
-	fetches again on every save of the record (`fetch_from: work_order_ref.production_item`), which the lot picker
-	shows and from which the lot app builds the lot's own code. Only when that field is empty is `current_item_code`
-	read (the lot app fills both from the Work Order and gives a sub-lot its parent's; it reads the pair the same
-	way for its history rows), and only on a site whose lot records have that field. The record's `item_code` is NOT
-	read: it is fetched from the record's specification (`tds_link.item_code`), so it is the specification's item,
-	empty on a record without a specification."""
+	A lot record carries its item in two fields, and this rule reads BOTH (TASKS-422 review, finding 2):
+	`item_to_manufacture`, the production item of the lot's Work Order, fetched again by the framework on every
+	save of the record (`fetch_from: work_order_ref.production_item`), which the lot picker shows; and
+	`current_item_code`, which the lot app reads FIRST for its own history rows and codes
+	(`current_item_code or item_to_manufacture`) and which a sub-lot takes from its parent. Neither is preferred
+	here: each one that is filled is returned, the current item first, and the rule refuses a record whose two
+	items are not of one template instead of choosing between them. `current_item_code` is read only on a site
+	whose lot records have that field. The record's `item_code` is NOT read: it is fetched from the record's
+	specification (`tds_link.item_code`), so it is the specification's item, empty on a record without one."""
 	fields = [LOT_ITEM_FIELD]
 	if frappe.get_meta(LOT_DOCTYPE).has_field(LOT_CURRENT_ITEM_FIELD):
 		fields.append(LOT_CURRENT_ITEM_FIELD)
 	row = frappe.db.get_value(LOT_DOCTYPE, lot, fields, as_dict=True)
 	if not row:
 		return None
-	return cstr(row.get(LOT_ITEM_FIELD)).strip() or cstr(row.get(LOT_CURRENT_ITEM_FIELD)).strip()
+	found = []
+	for fieldname in (LOT_CURRENT_ITEM_FIELD, LOT_ITEM_FIELD):
+		item = cstr(row.get(fieldname)).strip()
+		if item and item not in found:
+			found.append(item)
+	return found
 
 
 def item_family(item):
@@ -1247,7 +1254,7 @@ def same_product(lot_item_code, product):
 
 def refuse_lot_of_another_product(doc):
 	"""TASKS-422 item C (decision 431), both certificates: a certificate names a lot only when the lot's item
-	(`lot_item`) is the certificate's product or of the same template (`same_product`). Otherwise the save is
+	(`lot_items`) is the certificate's product or of the same template (`same_product`). Otherwise the save is
 	refused, with the lot, its item and the product named.
 
 	Judged on EVERY save of a certificate that names a lot, not only when the lot or the product changes: each
@@ -1259,7 +1266,8 @@ def refuse_lot_of_another_product(doc):
 
 	A lot record that names no item is REFUSED (the safer of the two): allowed, any product could be certified on
 	it and its approval would release the lot, which is the defect this rule closes; refused, such a record gets no
-	certificate until its Work Order item is there. A record that cannot be read is not judged here: the
+	certificate until its item is there. A record that names TWO items of different templates is refused too, by
+	name of both fields: which of them is the lot's item is not guessed. A record that cannot be read is not judged here: the
 	controller's `validate_batch_reference`, which runs before, refuses a lot that does not exist."""
 	lot, product = doc.get("batch_reference"), cstr(doc.get("product_item")).strip()
 	if not lot or not product:
@@ -1267,13 +1275,22 @@ def refuse_lot_of_another_product(doc):
 	before = _before(doc)
 	if before and state_of(doc) == DRAFT and before.get(STATE_FIELD[doc.doctype]) != DRAFT:
 		return
-	item = lot_item(lot)
-	if item is None:
+	items = lot_items(lot)
+	if items is None:
 		return
+	if len(items) == 2 and not same_product(items[0], items[1]):
+		# review finding 2: the record names two items of different templates; it is not guessed which is its item
+		frappe.throw(
+			_(
+				"{0} {1}: lot {2} names two items that are not of one template: Current Item Code {3} and Item to Manufacture {4}. It cannot be told whether it is a lot of product {5}. Nothing was saved. Correct the lot record first, or choose another lot."
+			).format(_(doc.doctype), doc.name or "", lot, items[0], items[1], product),
+			title=_("Lot with two items"),
+		)
+	item = items[0] if items else ""
 	if not item:
 		frappe.throw(
 			_(
-				"{0} {1}: lot {2} names no item (its Work Order item is empty), so it cannot be told whether it is a lot of product {3}. Nothing was saved. Complete the lot record first, or choose another lot."
+				"{0} {1}: lot {2} names no item (its Current Item Code and its Item to Manufacture are both empty), so it cannot be told whether it is a lot of product {3}. Nothing was saved. Complete the lot record first, or choose another lot."
 			).format(_(doc.doctype), doc.name or "", lot, product),
 			title=_("Lot without item"),
 		)
@@ -1536,6 +1553,10 @@ def before_validate(doc):
 	"""TASKS-387: called by `before_validate` of both certificates, after the Approved lock. `before_validate` runs
 	for every save and submit, also when the caller skips `validate`."""
 	start_amendment(doc)  # TASKS-422 item A: before every other rule reads the state or the signature
+	if is_new_amendment(doc) and doc.name:
+		# review finding 7: `before_save` (where `set_number` is called) is skipped under `ignore_validate`; the
+		# amendment's own name exists here already (the framework names a new document before `before_validate`)
+		set_number(doc)
 	refuse_draft_in_submitted_state(doc)
 	refuse_identity_change_in_review(doc)
 	refuse_changes_at_share(doc)
