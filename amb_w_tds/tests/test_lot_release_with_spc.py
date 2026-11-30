@@ -215,6 +215,9 @@ class Site:
 
 	def lot_value(self, doctype, name, fields, as_dict=False):
 		record = self.table.get(name) or {}
+		if doctype == rules.LOT_DOCTYPE and record and not record.get("item_to_manufacture"):
+			# TASKS-422 item C (decision 431): every lot record of this table is a lot of the certificates' product
+			record = dict(record, item_to_manufacture="ITEM-1")
 		if isinstance(fields, str):
 			return record.get(fields)
 		return frappe._dict({f: record.get(f) for f in fields}) if record else None
