@@ -734,6 +734,30 @@ def _fetch_fields(doctype):
 	return always, if_empty
 
 
+# TASKS-422 item D1: the field types that hold text. A certificate field of one of them that the framework fetches
+# from a NUMBER field of the specification gets the number itself in memory (`BaseDocument.set_fetch_from_value`
+# copies the value as it is), while the database holds its text.
+TEXT_FIELD_TYPES = frozenset(("Data", "Small Text", "Text", "Long Text", "Link", "Select", "Read Only"))
+
+
+def keep_fetched_text_as_text(doc):
+	"""TASKS-422 item D1, both certificates: "TDS Sequence number" (`tds_sequence`) is a Data field fetched from the
+	specification's `tds_sequence`, which is an Int. On every save of a draft the framework fetches it again and
+	writes the integer 1 over the stored text "1"; the two are not equal, so the version of that save recorded
+	"TDS Sequence number from 1 to 1" although nothing changed (`frappe.core.doctype.version.version.get_diff`
+	compares the values as they are). Here, in `validate` (after the fetch, before the version is taken), a number in
+	a fetched text field becomes its text, which is what the database stores for it; the comparison then finds no
+	change. Every fetched text field of the certificate is covered, not that one by name; today it is the only one
+	whose source is a number. A value that is already text, an empty value and a check are left as they are."""
+	always, if_empty = _fetch_fields(doc.doctype)
+	for fieldname, df in {**always, **if_empty}.items():
+		if df.get("fieldtype") and df.get("fieldtype") not in TEXT_FIELD_TYPES:
+			continue
+		value = doc.get(fieldname)
+		if isinstance(value, int | float) and not isinstance(value, bool):
+			setattr(doc, fieldname, cstr(value))
+
+
 def _fetched_from_empty(doc, before, df):
 	"""A "fetch if empty" field that was empty in the stored certificate and now holds exactly what the framework
 	fetches into it in this save (Frappe's own `set_fetch_from_value`, on the value read from the linked record):
@@ -1492,6 +1516,7 @@ def share_summary(doc):
 
 def apply(doc):
 	"""Called by `validate` of both certificates, after the result was derived from the rows."""
+	keep_fetched_text_as_text(doc)  # TASKS-422 item D1
 	refuse_submit_unless_approved(doc)
 	refuse_changed_results_at_share(doc)
 	refuse_wrong_type(doc)

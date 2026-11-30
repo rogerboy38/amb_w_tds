@@ -21,6 +21,11 @@
 - The orange "Lot and product differ" notice stays for two items of one template.
 - Tests: `tests/test_lot_and_product_agree_422.py`; `tests/test_certificate_links_b2.py` (two tests now use two variants of one template; the stand-in lots carry an item).
 
+### Item D1: no version line "TDS Sequence number from 1 to 1" on a save that changes nothing (TASKS-422)
+- Cause: on both certificates `tds_sequence` is a Data field fetched from the specification's `tds_sequence`, an Int. On every save of a draft the framework fetches it again and leaves the integer on the document, over the stored text; its version comparison finds the text "1" and the integer 1 unequal and records a change. (Both certificate types, not only the internal one.)
+- Fix: in `validate`, a number in a fetched text field of the certificate becomes its text, which is what the database stores (`certificate_rules.keep_fetched_text_as_text`). No DocType change: the field stays Data. Version lines already written stay.
+- Tests: `tests/test_no_version_row_without_change_422.py` (the framework's own `get_diff` run on the saved values).
+
 ## 13.12.28 — 2026-11
 
 **One endpoint and two form scripts; no DocType change, no migrate.** Restart, `bench --site <site> clear-cache`, assets.
