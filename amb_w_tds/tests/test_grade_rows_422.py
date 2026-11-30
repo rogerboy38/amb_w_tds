@@ -14,6 +14,7 @@ import csv
 import json
 import os
 import unittest
+from unittest import mock
 
 import frappe
 
@@ -363,6 +364,66 @@ class TestWhatIsShipped(unittest.TestCase):
 				fields["overall_result"]["options"].split("\n"),
 				["Pending", "Pass", "Fail", "Partial", "No Tests"],
 			)
+
+
+class TestACopyKeepsTheGradeMark(unittest.TestCase):
+	"""Review finding 3: `duplicate_coa` of both controllers builds each copied row from a list of fields. Without
+	the mark, the copy's grade rows would be plain rows: no dropdown, no Held rule."""
+
+	def copied_row(self, module, **row_values):
+		source_row = frappe._dict(
+			dict(
+				parameter_name="Seal",
+				specification="intact",
+				test_method=None,
+				result="x",
+				numeric=0,
+				min_value=None,
+				max_value=None,
+				uom=None,
+				status="Held",
+				custom_uom=None,
+				custom_method=None,
+				custom_reconstituted_to_05_total_solids_solution=0,
+				custom_is_title_row=0,
+				formula_based_criteria=0,
+				acceptance_formula=None,
+				parameter_group=None,
+				value=None,
+				is_grade=1,
+				grade="Held",
+			),
+			**row_values,
+		)
+		source = mock.MagicMock()
+		source.coa_quality_test_parameter = [source_row]
+		source.as_dict.return_value = {}
+		new = mock.MagicMock()
+		appended = []
+		new.append.side_effect = lambda table, values: appended.append((table, values))
+		f = mock.MagicMock()
+		f.get_doc.return_value = source
+		f.new_doc.return_value = new
+		f.copy_doc.return_value = new
+		with (
+			mock.patch.object(module, "frappe", f),
+			mock.patch.object(module, "_", lambda text, *a, **k: text),
+		):
+			module.duplicate_coa("SRC")
+		(row,) = [values for table, values in appended if table == "coa_quality_test_parameter"]
+		return row
+
+	def test_the_copied_row_is_still_a_grade_row_and_starts_ungraded(self):
+		from amb_w_tds.amb_w_tds.doctype.coa_amb import coa_amb
+		from amb_w_tds.amb_w_tds.doctype.coa_amb2 import coa_amb2
+
+		for module in (coa_amb, coa_amb2):
+			with self.subTest(module=module.__name__):
+				row = self.copied_row(module)
+				self.assertEqual(row.get("is_grade"), 1)
+				self.assertNotIn("grade", row)  # the copy is not graded
+				plain = self.copied_row(module, is_grade=0, grade=None)
+				self.assertFalse(plain.get("is_grade"))
 
 
 if __name__ == "__main__":

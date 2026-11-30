@@ -13,6 +13,7 @@
 - At the share of a COA AMB a grade row must carry its grade, as another row must carry its result.
 - Not run on a form: the dropdown's place in the grid and the per-row `depends_on` were read, not seen.
 - Tests: `tests/test_grade_rows_422.py`.
+- `duplicate_coa` (both certificates) keeps a copied row's grade mark and copies no grade: the copy's grade rows stay grade rows and start ungraded (review of TASKS-422, finding 3).
 
 ## 13.12.29 — 2026-11
 

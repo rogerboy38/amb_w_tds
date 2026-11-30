@@ -1159,7 +1159,10 @@ def duplicate_coa(source_coa, new_batch=None):
                 'parameter_group': param.parameter_group,
                 'custom_method': param.custom_method,
                 'custom_reconstituted_to_05_total_solids_solution': param.custom_reconstituted_to_05_total_solids_solution,
-                'custom_is_title_row': param.custom_is_title_row
+                'custom_is_title_row': param.custom_is_title_row,
+                # TASKS-422 item E, review finding 3: a copy keeps the row's grade MARK (so the row stays a grade row,
+                # with its dropdown and its Held rule) and starts ungraded: the grade itself is not copied
+                'is_grade': param.get('is_grade'),
             })
         
         new_coa.insert()
