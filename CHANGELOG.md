@@ -1,5 +1,18 @@
 # Changelog
 
+## 13.12.29 — 2026-11
+
+**Code only; no DocType change, no patch, no fixture, no migrate.** A backend restart (web + workers) and `bench --site <site> clear-cache`. Findings of the TEST rehearsal (TASKS-422); each item is one commit and can be held back.
+
+### Item A: the amendment of a cancelled certificate can be saved (TASKS-422)
+- **Its own number.** A certificate made by Amend takes its number from its own name (`<original>-1`), whatever the copy carried (`certificate_rules.set_number`, called by `set_coa_number` of COA AMB and COA AMB2). Before, an amendment was the one case that kept the copied number, and the unique check on "COA Number" refused the save. The framework's Amend copies every field, "no copy" ones included, so the mark on the field changed nothing. A stored certificate keeps its number; a new certificate that is no amendment keeps the number it was sent with, else takes its name (as before).
+- **It starts unapproved.** On a new amendment the signature (`autorizacion`), "Approved By", the approval date and (COA AMB) the signer are emptied on the server (`certificate_rules.start_amendment`, in `before_validate`, so also when `validate` is skipped). The approver of the amendment draws the signature again.
+- **It starts in the workflow's first state.** The copy also carries the state of the cancelled original ("Cancelled"); the framework's workflow check refuses a new document in that state as soon as the number no longer stops the save. The state is emptied on a new amendment and the framework writes the first state (Draft). Read in the framework's code and run in a DB-free test with the two workflow fixtures; **not run on a site**.
+- **The fillers list is as ruled (decision 349):** an amendment starts from its original's stored list; whoever filled the original cannot give the final approval of the amendment.
+- COA AMB2: the same rules (the functions are shared). An amend path exists for it only from a certificate that was submitted before 13.12.15 and then cancelled; nothing of that type has been submitted since (decision 129).
+- Not changed: the amendment of a COA AMB still carries its original's `qr_token` (see the task's reply).
+- Tests: `tests/test_amendment_of_cancelled_422.py`.
+
 ## 13.12.28 — 2026-11
 
 **One endpoint and two form scripts; no DocType change, no migrate.** Restart, `bench --site <site> clear-cache`, assets.

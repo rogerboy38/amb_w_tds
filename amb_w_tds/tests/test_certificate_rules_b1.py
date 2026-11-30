@@ -919,13 +919,21 @@ class TestMayThisBeApproved(unittest.TestCase):
 
 	def test_a_new_certificate_cannot_be_born_approved_amended_or_not(self):
 		for doctype in BOTH:
-			for kw in ({}, {"amended_from": "COA-0"}):
-				with_results = cert(doctype, state="Approved", new=True, approved_by="x", filled_by="y", **kw)
-				self.assertIn("another person must approve it", save(with_results, user="maker") or "")
-				no_results = cert(
-					doctype, state="Approved", new=True, rows=[row("r1", "")], approved_by="x", **kw
+			with_results = cert(doctype, state="Approved", new=True, approved_by="x", filled_by="y")
+			self.assertIn("another person must approve it", save(with_results, user="maker") or "")
+			no_results = cert(doctype, state="Approved", new=True, rows=[row("r1", "")], approved_by="x")
+			self.assertIn("its result is Pending", save(no_results, user="maker") or "")
+			# TASKS-422 item A: a new amendment starts in no state (the framework writes the workflow's first one),
+			# whatever state was sent, so it is not born Approved either: nothing to refuse, and no approver.
+			for rows in ([row("r1", "5")], [row("r1", "")]):
+				amended = cert(
+					doctype, state="Approved", new=True, rows=rows, approved_by="x", amended_from="COA-0"
 				)
-				self.assertIn("its result is Pending", save(no_results, user="maker") or "")
+				self.assertIsNone(save(amended, user="maker"))
+				self.assertEqual(
+					(amended.get(rules.STATE_FIELD[doctype]), amended.approved_by, amended.approval_date),
+					(None, None, None),
+				)
 
 	def test_an_amended_certificate_goes_through_approval_again(self):
 		"""The amendment of a cancelled COA AMB is a new draft: stored as a draft with no approver and its

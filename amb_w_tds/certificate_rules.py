@@ -352,6 +352,50 @@ def fillers_of_original(doc):
 	return fillers
 
 
+# TASKS-422 item A: what a new amendment never takes over from its cancelled original. The form's Amend copies every
+# field, the ones marked "no copy" included (`frappe.model.copy_doc(doc, from_amend)` skips only the name,
+# `amended_from`, `amendment_date` and `cancel_reason`), so the mark on a field changes nothing; they are emptied here.
+AMENDMENT_STARTS_WITHOUT = (SIGNATURE_FIELD, "approved_by", "approval_date")
+NUMBER_FIELD = "coa_number"
+
+
+def is_new_amendment(doc):
+	"""This save inserts a certificate made by Amend (`amended_from` set, not stored yet)."""
+	return bool(doc.is_new() and doc.get("amended_from"))
+
+
+def start_amendment(doc):
+	"""TASKS-422 item A, both certificates, in `before_validate` (which runs for every insert, also when the caller
+	skips `validate`): a new amendment starts without its original's signature, approver and approval date, and (COA
+	AMB) without a signer, whatever the caller sent. So its approver must draw the signature again, and nobody is
+	shown as having approved it.
+
+	It also starts in the first state of its workflow: the copy carries the state of the cancelled original
+	("Cancelled"), which the framework's workflow check refuses for a new document ("transition not allowed from
+	Draft to Cancelled") as soon as the number no longer stops the save. The state is emptied here and the framework
+	writes the workflow's first state (`validate_workflow`: an empty state becomes `states[0]`).
+
+	The fillers list is not touched: an amendment starts from its original's stored list (`fillers_of_original`,
+	decision 349). Its number is its own (`set_number`). A stored amendment is not judged again."""
+	if not is_new_amendment(doc):
+		return
+	for field in AMENDMENT_STARTS_WITHOUT:
+		setattr(doc, field, None)
+	if doc.doctype in SIGNED_CERTIFICATES:
+		setattr(doc, SIGNER_FIELD, None)
+	setattr(doc, STATE_FIELD[doc.doctype], None)
+
+
+def set_number(doc):
+	"""TASKS-422 item A, `before_save` of both certificates (`set_coa_number`): the certificate's number is its own
+	name. An empty number takes the name, as before. A NEW amendment always takes its own name (`<original>-1`, the
+	framework's name for an amendment), whatever number the copy carried: the original's number is never reused, and
+	the unique check on the field no longer refuses the save. Before, an amendment was the one case that kept the
+	copied number. A stored certificate that has a number keeps it."""
+	if is_new_amendment(doc) or not doc.get(NUMBER_FIELD):
+		setattr(doc, NUMBER_FIELD, doc.name)
+
+
 def set_filled_by(doc):
 	"""`filled_by` is the user who last changed what the certificate certifies (decision 313; TASKS-387 decision
 	321): a test result (`results_changed`), the customers list (`customers_changed`), or the lot, product or
@@ -1385,6 +1429,7 @@ def apply(doc):
 def before_validate(doc):
 	"""TASKS-387: called by `before_validate` of both certificates, after the Approved lock. `before_validate` runs
 	for every save and submit, also when the caller skips `validate`."""
+	start_amendment(doc)  # TASKS-422 item A: before every other rule reads the state or the signature
 	refuse_draft_in_submitted_state(doc)
 	refuse_identity_change_in_review(doc)
 	refuse_changes_at_share(doc)

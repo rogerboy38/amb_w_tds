@@ -233,6 +233,7 @@ Phase F line.
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| 13.12.29 | 2026-11 | Findings of the TEST rehearsal (TASKS-422): the amendment of a cancelled certificate can be saved (its own number, no copied signature or approval, first workflow state); no migrate. |
 | 13.12.28 | 2026-11 | The hand-hold line says "held" without a name when the user may not read the held record (decision 417); no migrate. |
 | 13.12.27 | 2026-11 | A read-only "lot is on a hand hold" line on both certificate forms (decision 401); no migrate. |
 | 13.12.26 | 2026-11 | No Duplicate on the certificate forms ("Hide Copy", decision 352); the filler description and the 13.12.25 changelog line fixed (decision 354). Migrate. |

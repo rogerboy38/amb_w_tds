@@ -749,9 +749,11 @@ class COAAMB2(ApprovedLock, Document):
         """COA number mirrors the document name (the naming series is already
         applied to `name`, which is DB-unique), so duplicates are structurally
         impossible. The previous date+sequence fallback was race-prone
-        (non-atomic SELECT MAX+1) and is removed."""
-        if not self.coa_number and not self.amended_from:
-            self.coa_number = self.name
+        (non-atomic SELECT MAX+1) and is removed.
+
+        TASKS-422 item A: a new amendment takes its own name as its number too (`certificate_rules.set_number`);
+        it used to keep the number copied from its cancelled original, which the unique check refused."""
+        certificate_rules.set_number(self)
 
     def set_default_naming_series(self):
         """Set default naming series if not set"""
