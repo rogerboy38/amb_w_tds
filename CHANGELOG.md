@@ -13,6 +13,14 @@
 - Not changed: the amendment of a COA AMB still carries its original's `qr_token` (see the task's reply).
 - Tests: `tests/test_amendment_of_cancelled_422.py`.
 
+### Item C: lot and product must agree (TASKS-422, decision 431)
+- **A certificate names a lot only when the lot's item is the certificate's product or of the same template** (the same Item; one the template of the other; both variants of one template: Item `variant_of`). Otherwise the save is refused, with the lot, its item and the product named (`certificate_rules.refuse_lot_of_another_product`, COA AMB and COA AMB2). Before, a difference was only shown, and the approval of a certificate of one item released a lot of another.
+- **Every save, so every workflow step:** Review, Approve (Quality), the final approval and the share are saves, so a certificate stored before this version cannot go on on a lot of another product. One save is not judged: the one that takes a stored certificate back to Draft (Reject, Return for correction, Reopen), which is the way to withdraw a release and to reach the state where lot and product can be corrected.
+- **The lot's item** is the lot record's `item_to_manufacture` (the production item of its Work Order, fetched again on every save of the record; what the lot picker shows); only when that is empty, its `current_item_code`. The record's `item_code` ("Item Code" in its specification section) is not read: it is fetched from the record's specification and is empty on a record without one.
+- **A lot record that names no item is refused** (the safer of the two: allowed, any product could be certified on it and released by its approval).
+- The orange "Lot and product differ" notice stays for two items of one template.
+- Tests: `tests/test_lot_and_product_agree_422.py`; `tests/test_certificate_links_b2.py` (two tests now use two variants of one template; the stand-in lots carry an item).
+
 ## 13.12.28 — 2026-11
 
 **One endpoint and two form scripts; no DocType change, no migrate.** Restart, `bench --site <site> clear-cache`, assets.

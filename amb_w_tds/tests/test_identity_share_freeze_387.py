@@ -61,7 +61,8 @@ def site387(user=APPROVER, tds_product=None, below=None, batches_of=None, reject
 			if doctype == rules.SPECIFICATION_DOCTYPE:
 				return tds_product
 			if doctype == rules.LOT_DOCTYPE and lots and name in lots:
-				return frappe._dict(work_order_ref=lots[name], item_to_manufacture=None)
+				# TASKS-422 item C (decision 431): the lot is of the certificate's product
+				return frappe._dict(work_order_ref=lots[name], item_to_manufacture="ITEM-1")
 			# TASKS-397: the B1 site's original of an amendment, else None
 			return plain_get_value(doctype, name, fields, *a, **k)
 

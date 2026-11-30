@@ -86,6 +86,10 @@ SHARED_STATE = {"COA AMB": "Certificate Shared"}
 # Order's item (`item_to_manufacture`, what the lot picker shows).
 LOT_WORK_ORDER_FIELD = "work_order_ref"
 LOT_ITEM_FIELD = "item_to_manufacture"
+# TASKS-422 item C (decision 431): read only when `item_to_manufacture` is empty (see `lot_item`).
+LOT_CURRENT_ITEM_FIELD = "current_item_code"
+ITEM_TEMPLATE_FIELD = "variant_of"
+DRAFT = "Draft"
 # TASKS-387 (decision 323): the records below a lot record name it in `parent_batch_amb`. They are read level by level,
 # at most this many levels below the certificate's record (a lot is level 1; the deepest level is 4 or, for a
 # formulated record, 5), with a guard against a loop in the data.
@@ -1098,9 +1102,9 @@ def follow_lot(doc):
 	every save of a certificate that names a lot whose record names a Work Order (one read of the lot). A lot
 	without a Work Order leaves the field as it is.
 
-	The lot's item and the certificate's product may differ on purpose (they sit at different levels of the Item
-	tree, which is why the lot picker carries no item filter), so a difference is SHOWN, not refused: once, in the
-	save that sets or changes the lot or the product.
+	The lot's item and the certificate's product may differ inside one template (TASKS-422, decision 431: a lot of
+	another template is refused before this runs, `refuse_lot_of_another_product`), so a difference that is left
+	is SHOWN, not refused: once, in the save that sets or changes the lot or the product.
 
 	Not in the share: there the stored Work Order stays (TASKS-387, decision 322). Nor in the save that takes an
 	Approved certificate back (TASKS-388, decision 332: it changes only the state); the next save in Draft follows the
@@ -1181,6 +1185,81 @@ def refuse_lot_level(doc):
 	level = lot_level(frappe.db.get_value(LOT_DOCTYPE, lot, LOT_LEVEL_FIELD))
 	if level not in CERTIFICATE_LEVELS:
 		frappe.throw(lot_level_refusal(lot, level), title=_("Lot level"))
+
+
+def lot_item(lot):
+	"""TASKS-422 item C (decision 431): the item of a lot record, or None when the record cannot be read; "" when it
+	names none.
+
+	It is the record's `item_to_manufacture`: the production item of the lot's Work Order, which the framework
+	fetches again on every save of the record (`fetch_from: work_order_ref.production_item`), which the lot picker
+	shows and from which the lot app builds the lot's own code. Only when that field is empty is `current_item_code`
+	read (the lot app fills both from the Work Order and gives a sub-lot its parent's; it reads the pair the same
+	way for its history rows), and only on a site whose lot records have that field. The record's `item_code` is NOT
+	read: it is fetched from the record's specification (`tds_link.item_code`), so it is the specification's item,
+	empty on a record without a specification."""
+	fields = [LOT_ITEM_FIELD]
+	if frappe.get_meta(LOT_DOCTYPE).has_field(LOT_CURRENT_ITEM_FIELD):
+		fields.append(LOT_CURRENT_ITEM_FIELD)
+	row = frappe.db.get_value(LOT_DOCTYPE, lot, fields, as_dict=True)
+	if not row:
+		return None
+	return cstr(row.get(LOT_ITEM_FIELD)).strip() or cstr(row.get(LOT_CURRENT_ITEM_FIELD)).strip()
+
+
+def item_family(item):
+	"""The template an Item belongs to: its `variant_of`, else the Item itself (a template, or an Item without
+	variants, is its own family; so is a code that is no Item)."""
+	return cstr(frappe.db.get_value("Item", item, ITEM_TEMPLATE_FIELD)).strip() or item
+
+
+def same_product(lot_item_code, product):
+	"""Decision 431: the lot's item is the certificate's product, or both belong to the same template (one is the
+	other's template, or both are variants of one template)."""
+	if lot_item_code == product:
+		return True
+	return item_family(lot_item_code) == item_family(product)
+
+
+def refuse_lot_of_another_product(doc):
+	"""TASKS-422 item C (decision 431), both certificates: a certificate names a lot only when the lot's item
+	(`lot_item`) is the certificate's product or of the same template (`same_product`). Otherwise the save is
+	refused, with the lot, its item and the product named.
+
+	Judged on EVERY save of a certificate that names a lot, not only when the lot or the product changes: each
+	workflow step is a save (Review, Approve (Quality), the final approval, the share), so a certificate stored
+	before this rule cannot go on, or be approved, on a lot of another product. One save is not judged: the one
+	that takes a stored certificate back to Draft from another state (Reject, Return for correction, Reopen). It
+	is the way to withdraw a release or to reach the state in which the lot or the product can be corrected, and
+	in Pending Supervisor and Approved neither can be changed.
+
+	A lot record that names no item is REFUSED (the safer of the two): allowed, any product could be certified on
+	it and its approval would release the lot, which is the defect this rule closes; refused, such a record gets no
+	certificate until its Work Order item is there. A record that cannot be read is not judged here: the
+	controller's `validate_batch_reference`, which runs before, refuses a lot that does not exist."""
+	lot, product = doc.get("batch_reference"), cstr(doc.get("product_item")).strip()
+	if not lot or not product:
+		return
+	before = _before(doc)
+	if before and state_of(doc) == DRAFT and before.get(STATE_FIELD[doc.doctype]) != DRAFT:
+		return
+	item = lot_item(lot)
+	if item is None:
+		return
+	if not item:
+		frappe.throw(
+			_(
+				"{0} {1}: lot {2} names no item (its Work Order item is empty), so it cannot be told whether it is a lot of product {3}. Nothing was saved. Complete the lot record first, or choose another lot."
+			).format(_(doc.doctype), doc.name or "", lot, product),
+			title=_("Lot without item"),
+		)
+	if not same_product(item, product):
+		frappe.throw(
+			_(
+				"{0} {1}: lot {2} is of item {3}; this certificate is for product {4}, which is neither that item nor of the same template. Nothing was saved. Choose a lot of this product, or make the certificate for the lot's item."
+			).format(_(doc.doctype), doc.name or "", lot, item, product),
+			title=_("Lot of another product"),
+		)
 
 
 def customers_for(specification, item):
@@ -1417,6 +1496,8 @@ def apply(doc):
 	refuse_changed_results_at_share(doc)
 	refuse_wrong_type(doc)
 	refuse_lot_level(doc)
+	# TASKS-422 item C (decision 431): on every save, so at each workflow step
+	refuse_lot_of_another_product(doc)
 	follow_lot(doc)
 	filling = set_filled_by(doc)
 	set_signed_by(doc)

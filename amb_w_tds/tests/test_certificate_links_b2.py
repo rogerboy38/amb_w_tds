@@ -41,11 +41,15 @@ def _throw(msg, *a, **k):
 class Db:
 	"""Items, lots and specifications, as the code reads them."""
 
-	def __init__(self, lots=None, specs=None):
+	def __init__(self, lots=None, specs=None, templates=None):
 		self.lots, self.specs, self.asked = lots or {}, specs or {}, []
+		# TASKS-422 item C (decision 431): the template of each variant Item (`variant_of`)
+		self.templates = templates or {}
 
 	def get_value(self, doctype, name, fields, as_dict=False):
 		self.asked.append((doctype, name))
+		if doctype == "Item" and fields == "variant_of":
+			return self.templates.get(name)
 		if doctype == "Item":
 			assert fields == "is_sales_item", fields  # the one field decision 320 names
 			return ITEMS.get(name)
@@ -231,10 +235,18 @@ class TestWorkOrderFollowsTheLot(unittest.TestCase):
 			self.assertIsNone(save(d, db=Db(lots=lots))[0])
 			self.assertEqual(d.work_order, "TYPED")
 
+	# TASKS-422 item C (decision 431): the two items of these two tests are variants of one template; a lot of
+	# another template is refused (`test_lot_and_product_agree_422`).
+	ONE_TEMPLATE = (("MIX-1", "TEMPLATE-1"), ("POWDER-1", "TEMPLATE-1"))
+
 	def test_a_different_item_on_the_lot_is_shown_not_refused_and_the_product_stays(self):
 		d = cert("COA AMB", "MIX-1", batch_reference="LOTE-1")
 		refusal, fake = save(
-			d, db=Db(lots={"LOTE-1": {"work_order_ref": "WO-1", "item_to_manufacture": "POWDER-1"}})
+			d,
+			db=Db(
+				lots={"LOTE-1": {"work_order_ref": "WO-1", "item_to_manufacture": "POWDER-1"}},
+				templates=dict(self.ONE_TEMPLATE),
+			),
 		)
 		self.assertIsNone(refusal)
 		self.assertEqual(d.product_item, "MIX-1")
@@ -244,11 +256,12 @@ class TestWorkOrderFollowsTheLot(unittest.TestCase):
 	def test_the_message_comes_once_not_on_every_save(self):
 		lots = {"LOTE-1": {"work_order_ref": "WO-1", "item_to_manufacture": "POWDER-1"}}
 		same = cert("COA AMB", "MIX-1", new=False, batch_reference="LOTE-1")
-		self.assertEqual(save(same, db=Db(lots=lots))[1].msgprint.call_count, 0)
+		templates = dict(self.ONE_TEMPLATE)
+		self.assertEqual(save(same, db=Db(lots=lots, templates=templates))[1].msgprint.call_count, 0)
 		lot_changed = cert(
 			"COA AMB", "MIX-1", new=False, batch_reference="LOTE-1", before={"batch_reference": "LOTE-0"}
 		)
-		self.assertEqual(save(lot_changed, db=Db(lots=lots))[1].msgprint.call_count, 1)
+		self.assertEqual(save(lot_changed, db=Db(lots=lots, templates=templates))[1].msgprint.call_count, 1)
 		# the same item on both: nothing to say
 		equal = cert("COA AMB", "MIX-1", batch_reference="LOTE-1")
 		self.assertEqual(save(equal, db=Db(lots=dict(self.LOT)))[1].msgprint.call_count, 0)
@@ -257,8 +270,9 @@ class TestWorkOrderFollowsTheLot(unittest.TestCase):
 class TestOnlyALotOrASubLotGetsACertificate(unittest.TestCase):
 	"""Review 6: a certificate for a container was made and saved, and failed only at approval."""
 
-	def lots(self, level, name="LOTE-1"):
-		return {name: {"work_order_ref": None, "item_to_manufacture": None, "custom_batch_level": level}}
+	def lots(self, level, name="LOTE-1", item="MIX-1"):
+		"""A lot record of `item` (TASKS-422 item C: a record without an item gets no certificate)."""
+		return {name: {"work_order_ref": None, "item_to_manufacture": item, "custom_batch_level": level}}
 
 	def test_a_record_below_the_sub_lot_is_refused_when_it_is_chosen_on_both_types(self):
 		for doctype, product in (("COA AMB", "MIX-1"), ("COA AMB2", "POWDER-1")):
@@ -284,7 +298,7 @@ class TestOnlyALotOrASubLotGetsACertificate(unittest.TestCase):
 		for doctype, product in (("COA AMB", "MIX-1"), ("COA AMB2", "POWDER-1")):
 			for level in ("1", "2", 1, None, ""):
 				d = cert(doctype, product, batch_reference="LOTE-1")
-				self.assertIsNone(save(d, db=Db(lots=self.lots(level)))[0], (doctype, level))
+				self.assertIsNone(save(d, db=Db(lots=self.lots(level, item=product)))[0], (doctype, level))
 
 	def test_it_is_judged_when_the_lot_is_set_or_changed_and_not_on_every_save(self):
 		db = Db(lots=self.lots("3"))
