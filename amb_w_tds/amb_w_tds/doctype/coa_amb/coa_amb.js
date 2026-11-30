@@ -370,6 +370,8 @@ function copy_tds_specifications(frm, tds) {
             row.acceptance_formula = spec.acceptance_formula || '';
             row.parameter_group = spec.parameter_group;
             row.acceptance_choice = spec.acceptance_choice || null;
+            // TASKS-422 item E: a grade row of the specification is a grade row of the certificate
+            row.is_grade = spec.custom_is_grade_row ? 1 : 0;
             // Task #60 — propagate the 0.5%-diluted convention marker too.
             // Field exists on both sides; absence was a pure-omission gap.
             row.custom_reconstituted_to_05_total_solids_solution =

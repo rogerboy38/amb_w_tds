@@ -140,6 +140,8 @@ doc_events = {
     "TDS Product Specification": {
         "validate": [
             "amb_w_tds.overrides.tds_product_specification.derive_form",
+            # TASKS-422 item E: a grade row has no numeric limits and no formula
+            "amb_w_tds.certificate_rules.refuse_limits_on_grade_rows",
         ],
         "before_save": [
             "amb_w_tds.overrides.tds_product_specification.propagate_flag_row_groups",
@@ -342,6 +344,7 @@ _AMB_W_TDS_NOREF_SERVER_SCRIPTS = [
 _AMB_W_TDS_CF_EXCEPTIONS = [
     "Quality Inspection Parameter Group-applicable_substrates",
     "Item Quality Inspection Parameter-custom_blend_method",   # SP-MIX B1 blend rule on the TDS param row
+    "Item Quality Inspection Parameter-custom_is_grade_row",   # TASKS-422 item E: a grade row of the specification
 ]
 
 # COA AMB2 Custom DocPerm rows shipped by fixtures/custom_docperm.json (13.12.0)

@@ -546,6 +546,9 @@ class TestFilledBy(unittest.TestCase):
 		"numeric": 1,
 		"custom_is_title_row": 1,
 		"parameter_name": "another parameter",
+		# TASKS-422 item E (decisions 430, 432): the grade of a grade row, and the mark that makes it one
+		"grade": "Held",
+		"is_grade": 1,
 	}
 
 	def test_a_change_of_any_field_the_evaluation_reads_is_a_change_of_the_results(self):

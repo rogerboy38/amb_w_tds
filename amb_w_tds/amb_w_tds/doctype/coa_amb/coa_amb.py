@@ -192,6 +192,14 @@ class COAAMB(ApprovedLock, Document):
             if self._is_header_row(row):
                 continue
             
+            # TASKS-422 item E: a grade row has no result, no limits and no formula to check; at submit it must
+            # carry its grade, as another row must carry its result
+            if certificate_rules.is_grade_row(row):
+                if self.docstatus == 1 and not cstr(row.get(certificate_rules.GRADE_FIELD)).strip():
+                    param_name = row.parameter_name or row.specification or f"Row {idx}"
+                    frappe.throw(_("Row {0}: a grade is required for parameter '{1}'").format(idx, param_name))
+                continue
+
             # SKIP EMPTY ROWS (BUG 117A) - allow partial saves
             if not row.parameter_name and not row.specification and not row.result:
                 continue
@@ -309,6 +317,7 @@ class COAAMB(ApprovedLock, Document):
         failed_tests = []
         passed_tests = []
         pending_tests = []
+        held_tests = []      # TASKS-422 item E (decision 432): graded Held, neither passed nor failed
         
         total_tests = 0
         tested_tests = 0
@@ -316,6 +325,18 @@ class COAAMB(ApprovedLock, Document):
         for param in self.coa_quality_test_parameter:
             if self._is_header_row(param):
                 param.status = 'Title'
+                continue
+
+            # TASKS-422 item E (decisions 430, 432): a grade row is judged by its grade, never by a result
+            if certificate_rules.is_grade_row(param):
+                total_tests += 1
+                param.status = certificate_rules.grade_status(param)
+                if param.status == certificate_rules.ROW_PENDING:
+                    pending_tests.append(param.parameter_name)
+                else:
+                    tested_tests += 1
+                    {certificate_rules.ROW_PASS: passed_tests, certificate_rules.ROW_FAIL: failed_tests,
+                     certificate_rules.ROW_HELD: held_tests}[param.status].append(param.parameter_name)
                 continue
 
             total_tests += 1
@@ -353,6 +374,12 @@ class COAAMB(ApprovedLock, Document):
         if failed_tests:
             self.overall_result = 'Fail'
             self.compliance_status = 'Non-Compliant'
+        elif held_tests:
+            # TASKS-422 item E (decision 432): nothing failed and a row is Held: the certificate is not decided.
+            # "Partial" / "Under Review" are the words both certificates already have for that; the final approval
+            # is refused while a row is Held (`certificate_rules.refuse_unless_approvable`).
+            self.overall_result = 'Partial'
+            self.compliance_status = 'Under Review'
         elif pending_tests and not failed_tests and passed_tests:
             self.overall_result = 'Partial'
             self.compliance_status = 'Under Review'
@@ -688,6 +715,7 @@ class COAAMB(ApprovedLock, Document):
             'passed': passed,
             'failed': failed,
             'pending': pending,
+            'held': len([p for p in non_title if p.status == 'Held']),   # TASKS-422 item E
             'pass_rate': (passed / total * 100) if total > 0 else 0
         }
 
@@ -818,7 +846,8 @@ def validate_all_tests(coa_name):
 
     summary = coa.get_test_summary()
     counts = (f"{summary.get('total', 0)} tests: {summary.get('passed', 0)} passed, {summary.get('failed', 0)} failed, "
-              f"{summary.get('pending', 0)} pending")
+              f"{summary.get('pending', 0)} pending"
+              + (f", {summary['held']} held" if summary.get('held') else ""))
     return {
         'message': _("Certificate {0} was saved. Result: {1}. Validated {2}").format(coa.name, coa.overall_result, counts),
         'saved': 1,

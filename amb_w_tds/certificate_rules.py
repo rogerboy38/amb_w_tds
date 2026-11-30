@@ -37,10 +37,25 @@ RESULT_ROW_DOCTYPE = "COA Quality Test Parameter"
 # `_is_header_row`, and at submit `validate_test_parameters` / `evaluate_formula_parameters`, in both controllers):
 # a change of any of them can change the verdict, or what the certificate says was tested, so it is a change of
 # the results. `status` is not here: the evaluation writes it and never reads it.
-EVALUATION_TEXT_FIELDS = ("result", "specification", "value", "acceptance_formula", "parameter_name")
+# TASKS-422 item E (decisions 430 and 432): `grade` and `is_grade` are read too (a grade row is judged by its grade).
+EVALUATION_TEXT_FIELDS = ("result", "specification", "value", "acceptance_formula", "parameter_name", "grade")
 EVALUATION_NUMBER_FIELDS = ("min_value", "max_value")
-EVALUATION_CHECK_FIELDS = ("numeric", "formula_based_criteria", "custom_is_title_row")
+EVALUATION_CHECK_FIELDS = ("numeric", "formula_based_criteria", "custom_is_title_row", "is_grade")
 EVALUATION_FIELDS = EVALUATION_TEXT_FIELDS + EVALUATION_NUMBER_FIELDS + EVALUATION_CHECK_FIELDS
+
+# TASKS-422 item E (decision 430): a GRADE row of a certificate is judged by a choice, not by a result against limits.
+# What is stored is the English word; the user reads its translation (Spanish: "Aceptado", "Retenido", "Rechazado",
+# shipped in `translations/es.csv`). No rule reads a translated word.
+GRADE_ROW_FIELD = "is_grade"
+GRADE_FIELD = "grade"
+GRADE_ACCEPTED, GRADE_HELD, GRADE_REJECTED = "Accepted", "Held", "Rejected"
+GRADES = (GRADE_ACCEPTED, GRADE_HELD, GRADE_REJECTED)
+# The status of a test row (`COA Quality Test Parameter.status`). "Held" (decision 432) is neither Pass nor Fail.
+ROW_PENDING, ROW_PASS, ROW_FAIL, ROW_HELD = "Pending", "Pass", "Fail", "Held"
+GRADE_TO_ROW_STATUS = {GRADE_ACCEPTED: ROW_PASS, GRADE_HELD: ROW_HELD, GRADE_REJECTED: ROW_FAIL}
+# The mark on a row of the specification (a Custom Field on ERPNext's `Item Quality Inspection Parameter`).
+SPECIFICATION_GRADE_ROW_FIELD = "custom_is_grade_row"
+SPECIFICATION_ROWS = "item_quality_inspection_parameter"
 
 # Only COA AMB is a customer certificate: it is signed and names its customers before approval (decision 312).
 SIGNED_CERTIFICATES = ("COA AMB",)
@@ -1025,6 +1040,71 @@ def _is_header_row(row):
 	return cstr(row.get("value") or row.get("specification") or "").strip().lower() == "specification"
 
 
+def is_grade_row(row):
+	"""TASKS-422 item E: a row marked as a grade row (copied from its specification row when the rows are loaded)."""
+	return bool(cint(row.get(GRADE_ROW_FIELD)))
+
+
+def grade_status(row):
+	"""Decisions 430 and 432, the judgement of a grade row, on the server: Accepted is Pass, Rejected is Fail, Held is
+	Held (neither), no grade is Pending ("not tested", as a numeric row without a result). The row's limits, its
+	specification text and anything typed in its result are not read. A word that is none of the three is refused
+	(the framework refuses it too, as a value outside the field's options)."""
+	grade = cstr(row.get(GRADE_FIELD)).strip()
+	if not grade:
+		return ROW_PENDING
+	if grade not in GRADE_TO_ROW_STATUS:
+		frappe.throw(
+			_("Row {0}: {1} is not a grade. Choose one of: {2}.").format(
+				row.get("parameter_name") or row.get("idx") or "", grade, ", ".join(_(g) for g in GRADES)
+			),
+			title=_("Grade"),
+		)
+	return GRADE_TO_ROW_STATUS[grade]
+
+
+def held_rows(doc):
+	"""The grade rows of the certificate that are Held, as the names the user knows them by (the parameter, else the
+	row's place in the table)."""
+	held = []
+	for place, row in enumerate(doc.get(RESULT_TABLE) or [], 1):
+		if _is_header_row(row) or not is_grade_row(row):
+			continue
+		if cstr(row.get(GRADE_FIELD)).strip() == GRADE_HELD:
+			held.append(cstr(row.get("parameter_name")) or _("row {0}").format(row.get("idx") or place))
+	return held
+
+
+def refuse_limits_on_grade_rows(doc, method=None):
+	"""TASKS-422 item E, `validate` doc_event of the specification: a row marked as a grade row has no numeric limits
+	and no formula, and is no title row. Refused with the row named, rather than emptied here: the limits of a
+	specification are not removed by a save. A specification without grade rows is not judged."""
+	for place, row in enumerate(doc.get(SPECIFICATION_ROWS) or [], 1):
+		if not cint(row.get(SPECIFICATION_GRADE_ROW_FIELD)):
+			continue
+		carries = []
+		if cint(row.get("custom_is_title_row")):
+			carries.append(_("it is a title row"))
+		if cint(row.get("numeric")):
+			carries.append(_("it is marked Numeric"))
+		if flt(row.get("min_value")) or flt(row.get("max_value")):
+			carries.append(_("it has a minimum or a maximum"))
+		if cint(row.get("formula_based_criteria")) or cstr(row.get("acceptance_formula")).strip():
+			carries.append(_("it has a formula"))
+		if carries:
+			frappe.throw(
+				_(
+					"Row {0} ({1}) is a grade row, and {2}. A grade row is judged by its grade only ({3}): remove these from the row, or unmark it."
+				).format(
+					row.get("idx") or place,
+					row.get("specification") or "",
+					", ".join(carries),
+					" / ".join(_(g) for g in GRADES),
+				),
+				title=_("Grade row"),
+			)
+
+
 def _refuse(doc, reason):
 	frappe.throw(
 		_("{0} {1} cannot be approved: {2}").format(_(doc.doctype), doc.name or "", reason),
@@ -1039,6 +1119,15 @@ def refuse_unless_approvable(doc):
 		_refuse(doc, _("no specification is linked."))
 	if not [row for row in (doc.get(RESULT_TABLE) or []) if not _is_header_row(row)]:
 		_refuse(doc, _("it has no test rows."))
+	# TASKS-422 item E (decision 432): a Held row blocks the final approval only; Review and Approve (Quality) pass.
+	held = held_rows(doc)
+	if held:
+		_refuse(
+			doc,
+			_(
+				"these rows are graded {0}: {1}. A row that is {0} is neither accepted nor rejected, so the lot stays Pending. Grade them {2} or {3}, then approve."
+			).format(_(GRADE_HELD), ", ".join(held), _(GRADE_ACCEPTED), _(GRADE_REJECTED)),
+		)
 	if doc.get("overall_result") not in RESULT_TO_LOT_STATUS:
 		_refuse(
 			doc,

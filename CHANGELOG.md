@@ -1,5 +1,19 @@
 # Changelog
 
+## 13.12.30 — 2026-11
+
+**One DocType JSON (`coa_quality_test_parameter.json`), one Custom Field in the fixture, one new hook, one new translations file.** **`bench migrate` is needed**: it adds two columns to the certificate row table (`grade`, `is_grade`) and one to the specification row table (`custom_is_grade_row`, a Custom Field on ERPNext's `Item Quality Inspection Parameter`). No data patch: no stored row is changed, every stored row has `is_grade` 0 and is judged as before. Then a backend restart and `bench --site <site> clear-cache`. On its own commits: 13.12.29 can be installed without it.
+
+### Item E: grade rows (TASKS-422, decisions 430 and 432)
+- **A row of the specification can be marked "Grade Row"** (`custom_is_grade_row`). Such a row has no numeric limits: a save of the specification with a grade row that is Numeric, has a minimum, a maximum or a formula, or is a title row, is refused with the row named (`certificate_rules.refuse_limits_on_grade_rows`, a `validate` doc_event). Other rows and specifications without grade rows are not judged.
+- **On the certificate a grade row shows a dropdown "Grade"** instead of "Actual Result". Stored: `Accepted`, `Held`, `Rejected`. Shown in Spanish as "Aceptado", "Retenido", "Rechazado" through the app's new `translations/es.csv`; no rule reads a translated word. The mark is copied from the specification row when the parameters are loaded (both forms).
+- **Judged on the server** (`certificate_rules.grade_status`, both controllers): Accepted is Pass, Rejected is Fail, Held gives the row the new status "Held", no grade is Pending (not tested). The row's limits and anything in its result are not read. A change of a grade is a change of the results (its changer becomes the filler).
+- **While a row is Held (decision 432):** the final approval is refused with the rows named; Review and Approve (Quality) pass; nothing is written to the lot, which stays Pending. The overall result shows Fail when another row fails, else **Partial** with compliance **Under Review**; the pass percentage counts a Held row as tested and not as passed.
+- **Both certificate types**, because they share the row DocType and the rule: a specification with grade rows is judged the same way on either. The print formats are not changed (they belong to another app): a grade row prints with an empty result until they read `grade`.
+- At the share of a COA AMB a grade row must carry its grade, as another row must carry its result.
+- Not run on a form: the dropdown's place in the grid and the per-row `depends_on` were read, not seen.
+- Tests: `tests/test_grade_rows_422.py`.
+
 ## 13.12.29 — 2026-11
 
 **Code only; no DocType change, no patch, no fixture, no migrate.** A backend restart (web + workers) and `bench --site <site> clear-cache`. Findings of the TEST rehearsal (TASKS-422); each item is one commit and can be held back.
