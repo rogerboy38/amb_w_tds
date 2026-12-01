@@ -1212,8 +1212,14 @@ def set_approval(doc):
 
 def follow_lot(doc):
 	"""TASKS-384 B2. The certificate's Work Order is the lot's: written here from the lot's `work_order_ref` on
-	every save of a certificate that names a lot whose record names a Work Order (one read of the lot). A lot
-	without a Work Order leaves the field as it is.
+	every save of a certificate that names a lot whose record names a Work Order (one read of the lot).
+
+	TASKS-425 item G.2: when the certificate's lot CHANGES in this save (another lot, a lot where there was none, a
+	new certificate that names a lot, or the lot taken away), the Work Order is the new lot's, and it is EMPTIED when
+	the new lot names none (or there is no lot any more). Before, a lot without a Work Order left the field as it
+	was, so a certificate whose lot was corrected to one without a Work Order kept the Work Order of the lot it had
+	named first. A save that does not change the lot still leaves the field as it is when the lot names no Work
+	Order (a stored value is not emptied by a save that does not touch the lot).
 
 	The lot's item and the certificate's product may differ inside one template (TASKS-422, decision 431: a lot of
 	another template is refused before this runs, `refuse_lot_of_another_product`), so a difference that is left
@@ -1225,13 +1231,19 @@ def follow_lot(doc):
 	if is_share(doc) or leaves_approved(doc):
 		return  # the share and the Reject keep the stored Work Order (decisions 322, 332)
 	lot = doc.get("batch_reference")
+	before = _before(doc)
+	lot_changed = cstr(before.get("batch_reference")) != cstr(lot) if before else bool(lot)
 	if not lot:
+		if lot_changed:
+			doc.work_order = None  # G.2: the lot was taken away; the Work Order was the lot's
 		return
 	row = frappe.db.get_value(LOT_DOCTYPE, lot, [LOT_WORK_ORDER_FIELD, LOT_ITEM_FIELD], as_dict=True)
 	if not row:
 		return
 	if row.get(LOT_WORK_ORDER_FIELD):
 		doc.work_order = row.get(LOT_WORK_ORDER_FIELD)
+	elif lot_changed:
+		doc.work_order = None  # G.2: the new lot names no Work Order
 	before = _before(doc)
 	touched = not before or any(before.get(f) != doc.get(f) for f in ("batch_reference", "product_item"))
 	lot_item, product = row.get(LOT_ITEM_FIELD), doc.get("product_item")

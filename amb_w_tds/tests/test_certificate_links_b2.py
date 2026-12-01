@@ -225,15 +225,19 @@ class TestWorkOrderFollowsTheLot(unittest.TestCase):
 			)
 			self.assertEqual(d.work_order, "WO-1", doctype)
 
-	def test_a_lot_without_a_work_order_no_lot_and_a_missing_lot_leave_the_field(self):
-		for lots, lot in (
-			({"LOTE-1": {"work_order_ref": None, "item_to_manufacture": "MIX-1"}}, "LOTE-1"),
-			({}, None),
-			({}, "GONE"),
-		):
+	def test_no_lot_and_a_missing_lot_leave_the_field_and_an_unchanged_lot_without_one_too(self):
+		"""TASKS-425 item G.2 changed the first case of this test: a lot that names no Work Order now EMPTIES the
+		field in the save that sets or changes the lot (`test_work_order_follows_lot_425`). What stays: a new
+		certificate without a lot, a lot record that cannot be read, and a stored certificate whose lot is not
+		changed by the save."""
+		for lots, lot in (({}, None), ({}, "GONE")):
 			d = cert(batch_reference=lot, work_order="TYPED")
 			self.assertIsNone(save(d, db=Db(lots=lots))[0])
 			self.assertEqual(d.work_order, "TYPED")
+		d = cert(batch_reference="LOTE-1", work_order="TYPED", new=False)
+		lots = {"LOTE-1": {"work_order_ref": None, "item_to_manufacture": "MIX-1"}}
+		self.assertIsNone(save(d, db=Db(lots=lots))[0])
+		self.assertEqual(d.work_order, "TYPED")
 
 	# TASKS-422 item C (decision 431): the two items of these two tests are variants of one template; a lot of
 	# another template is refused (`test_lot_and_product_agree_422`).
@@ -489,7 +493,8 @@ class TestFormAndFixture(unittest.TestCase):
 				self.assertNotIn(gone, block, (doctype, gone))
 			self.assertEqual(block.count("set_value('product_item'"), 1)
 			self.assertIn("r.item_to_manufacture && !frm.doc.product_item", block)
-			self.assertIn("set_value('work_order', r.work_order_ref)", block)
+			# TASKS-425 item G.2: set from the lot, emptied when the lot names none
+			self.assertIn("set_value('work_order', r.work_order_ref || null)", block)
 
 	def test_the_client_script_no_longer_empties_the_series(self):
 		with open(os.path.join(PKG, "fixtures", "client_script.json"), encoding="utf-8") as f:

@@ -97,16 +97,17 @@ frappe.ui.form.on('COA AMB2', {
         // TASKS-384 B2: this handler set `production_date` and `batch_quantity`, two fields the certificate does
         // not have, and overwrote the product with the lot's item. It now shows the lot's Work Order (the server
         // writes it on save), fills the product only when it is empty, and says so when the two differ.
+        // TASKS-425 item G.2: the Work Order follows the lot. A lot that names none, or no lot, empties the field
+        // (the server does the same in the save that changes the lot); before, the old lot's Work Order stayed.
         if (!frm.doc.batch_reference) {
+            frm.set_value('work_order', null);
             return;
         }
         frappe.db.get_value('Batch AMB', frm.doc.batch_reference, ['item_to_manufacture', 'work_order_ref'], function(r) {
             if (!r) {
                 return;
             }
-            if (r.work_order_ref) {
-                frm.set_value('work_order', r.work_order_ref);
-            }
+            frm.set_value('work_order', r.work_order_ref || null);
             if (r.item_to_manufacture && !frm.doc.product_item) {
                 frm.set_value('product_item', r.item_to_manufacture);
             } else if (r.item_to_manufacture && r.item_to_manufacture !== frm.doc.product_item) {
