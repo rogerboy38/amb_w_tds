@@ -233,6 +233,7 @@ Phase F line.
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| 13.12.31 | 2026-11 | Second round after the TEST rehearsal (TASKS-425): the QR scan shows the certificate in force (decision 435); the Work Order follows the lot; no Error Log at the cancel, no Rename / Delete in the menu of an Approved COA AMB2; a mandatory reason before a release is withdrawn (decisions 442, 446); a confirmation before the final approval (decision 447); no migrate. |
 | 13.12.30 | 2026-11 | Grade rows (decisions 430, 432): a specification row can be a grade row; the certificate row gets a dropdown Accepted / Held / Rejected (Spanish labels by translation); a Held row blocks the final approval. Migrate. |
 | 13.12.29 | 2026-11 | Findings of the TEST rehearsal (TASKS-422): the amendment of a cancelled certificate can be saved (its own number, no copied signature or approval, first workflow state); a certificate is refused on a lot of another product (decision 431); no empty version line for the TDS sequence; no migrate. |
 | 13.12.28 | 2026-11 | The hand-hold line says "held" without a name when the user may not read the held record (decision 417); no migrate. |

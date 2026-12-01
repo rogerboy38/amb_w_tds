@@ -1,5 +1,40 @@
 # Changelog
 
+## 13.12.31 — 2026-11
+
+**Code only; no DocType change, no patch, no fixture, no migrate.** A backend restart (web + workers), `bench --site <site> clear-cache`, and the assets (the two certificate form scripts changed). Second round after the TEST rehearsal (TASKS-425); each item is one commit and can be held back, except that item E needs item D. Items D and E go with amb_w_spc of the same task (its `preview_withdrawal`, `preview_approval` and the `reason` of `certificate_withdrawn`); with an older amb_w_spc they still work, as said below.
+
+### Item F: the QR scan shows the certificate in force (TASKS-425, decision 435)
+- An amendment keeps its original's token, so one token can be carried by a cancelled original and its amendments. The public page `/cv` used to take whichever row the database returned first, and to open its shared PDF whatever its docstatus.
+- Now (`coa_qr.certificate_for_token`): the certificate that is not cancelled; of several, a shared one before a draft, then the newest (the newest amendment). **A PDF is opened for a shared certificate only.**
+- **When every certificate of the token is cancelled** the page says "Certificate withdrawn", names the number and opens no PDF (the safer of the two; before, the PDF of a cancelled certificate opened like that of one in force). An amendment still in Draft shows "not yet released".
+- Tests: `tests/test_qr_lookup_425.py`.
+
+### Item G.2: the Work Order follows the lot (TASKS-425, decision 448)
+- When a certificate's lot changes (another lot, a lot where there was none, a new certificate that names a lot, or the lot taken away), its Work Order is set from the new lot and **emptied when the new lot names none** (`certificate_rules.follow_lot`; the forms' `batch_reference` handler does the same before the save). Before, a lot without a Work Order left the field as it was.
+- A save that does not change the lot does not empty a stored Work Order. A certificate stored before this version with the Work Order of a lot it no longer names keeps it until its lot is changed again.
+- Tests: `tests/test_work_order_follows_lot_425.py`.
+
+### Item G.4: two display defects (TASKS-425, decision 448)
+- The cancel of a COA AMB no longer writes an Error Log: `on_cancel` no longer calls `revert_product_quality_status`, whose write of three Item fields that exist on no site failed at every cancel. The method stays (as the two after-share steps, decision 341).
+- On an Approved COA AMB2 the form's menu no longer offers "Rename" and "Delete". The server's refusal of both stays the rule (a rename by the title's pencil, the list view, a shortcut or the API is still refused there).
+- Tests: `tests/test_cancel_log_and_approved_menu_425.py`.
+
+### Item D: a warning with a mandatory reason before a release is withdrawn (TASKS-425, decisions 442 and 446)
+- **The actions that take a release away from a lot:** "Reject" from Approved on COA AMB2; "Reject" from Approved on COA AMB; "Cancel" from Certificate Shared on COA AMB (and a plain cancel of a submitted COA AMB); and any plain save that takes an Approved certificate to another state without submitting it.
+- **The server refuses each of them without a reason**, for every role, on every path: the form, the workflow's endpoint called directly, a plain save, a save that skips `validate`, a cancel. Also when the certificate names no lot (no lot record changes; the text says so).
+- **How the reason reaches the server:** it is no field of the certificate. It is given for one certificate for one call by the new whitelisted `amb_w_tds.api.release_preview.withdraw(doctype, name, action, reason)`, which runs the framework's own workflow action (same role and transition checks). The two forms call it; code and API callers call it too.
+- **Where it is kept:** on the certificate as an Info Comment in its timeline, and in the history row of each lot record the withdrawal writes (passed to amb_w_spc as `reason=`). One line, at most 500 characters (longer is refused, not cut).
+- **The dialog:** the certificate, the lot records that will change and what each becomes, as amb_w_spc's `preview_withdrawal` answers, then the reason (mandatory). English, with Spanish in `translations/es.csv`.
+- **With an amb_w_spc older than this task:** the dialog says that the records cannot be listed and still asks the reason; the withdrawal is carried out; the reason is kept on the certificate and an orange notice says that the lot's history does not carry it.
+- Tests: `tests/test_withdrawal_reason_425.py`.
+
+### Item E: a confirmation before the final approval (TASKS-425, decision 447)
+- Only at the final approval (the action that takes a certificate to Approved), on both certificates: the product, the lot, the lot's item or items, and what the lot will become (Passed, Failed, Hold; nothing when a row is Held, the result maps to no lot status, or no lot is named), from amb_w_spc's `preview_approval`. Yes or No; no reason.
+- A prompt only: the server's rules for the approval are unchanged.
+- With an amb_w_spc older than this task the text says what this certificate's result alone would give, and that other certificates and a hand hold are not counted.
+- Tests: `tests/test_final_approval_confirmation_425.py`.
+
 ## 13.12.30 — 2026-11
 
 **One DocType JSON (`coa_quality_test_parameter.json`), one Custom Field in the fixture, one new hook, one new translations file.** **`bench migrate` is needed**: it adds two columns to the certificate row table (`grade`, `is_grade`) and one to the specification row table (`custom_is_grade_row`, a Custom Field on ERPNext's `Item Quality Inspection Parameter`). No data patch: no stored row is changed, every stored row has `is_grade` 0 and is judged as before. Then a backend restart and `bench --site <site> clear-cache`. On its own commits: 13.12.29 can be installed without it.
