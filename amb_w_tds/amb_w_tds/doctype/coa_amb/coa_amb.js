@@ -505,6 +505,13 @@ function release_action_prompt(frm) {
                     // (`apply_workflow`, without a reason) is never made
                     frappe.dom.unfreeze();
                     frm.selected_workflow_action = null;
+                    if (preview.not_allowed) {
+                        // TASKS-426 item F.3 (decision 455): the user lacks the workflow's role or the permission
+                        // the action needs. The server's sentence names the right; no reason is asked and nothing
+                        // is run (the server would refuse it with the same sentence).
+                        frappe.msgprint({ title: __('Not permitted'), indicator: 'red', message: frappe.utils.escape_html(preview.not_allowed) });
+                        return;
+                    }
                     ask_withdrawal_reason(frm, action, preview);
                     return;
                 }

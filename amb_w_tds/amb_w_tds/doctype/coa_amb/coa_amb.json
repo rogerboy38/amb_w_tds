@@ -448,7 +448,7 @@
  "max_attachments": 0,
  "menu_index": null,
  "migration_hash": null,
- "modified": "2026-11-29 18:00:00.000000",
+ "modified": "2026-12-01 12:00:00.000000",
  "module": "Amb W Tds",
  "name": "COA AMB",
  "naming_rule": "By \"Naming Series\" field",
@@ -473,7 +473,7 @@
   },
   {
    "amend": 1,
-   "cancel": 0,
+   "cancel": 1,
    "create": 1,
    "delete": 0,
    "email": 1,

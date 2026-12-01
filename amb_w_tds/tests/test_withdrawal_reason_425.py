@@ -42,7 +42,9 @@ NEEDS = "this action needs a reason, and none was given"
 
 
 def _throw(msg, *a, **k):
-	raise frappe.ValidationError(msg)
+	# as `frappe.throw`: the exception class may be given (TASKS-426 item F: a missing right is a PermissionError)
+	exc = a[0] if a else k.get("exc")
+	raise (exc if isinstance(exc, type) and issubclass(exc, Exception) else frappe.ValidationError)(msg)
 
 
 def run(doc, steps, reason=None, **kw):
@@ -343,6 +345,9 @@ def stored(doctype, state, docstatus=0, lot="LOT-1", name="COA-1"):
 	setattr(d, rules.STATE_FIELD[doctype], state)
 	d.get = lambda field: getattr(d, field, None)
 	d.check_permission = mock.Mock()
+	# TASKS-426 item F: the permissions of the certificate type the user holds (all of them, unless a test says less)
+	d.permissions = {"read", "write", "submit", "cancel", "amend"}
+	d.has_permission = lambda permtype="read", **kw: permtype in d.permissions
 	d.as_dict = lambda: {"doctype": doctype, "name": name}
 	d.cancel = mock.Mock()
 	return d
@@ -365,8 +370,11 @@ STANDING = [{"doctype": "COA AMB2", "name": "COA2-9", "result": "Fail"}]
 class Endpoint:
 	"""`release_preview` over one stored certificate, the two workflow fixtures and a stand-in lot app."""
 
-	def __init__(self, doc, preview=PREVIEW, lot_app=True, standing=()):
-		self.doc, self.asked, self.applied = doc, [], []
+	# TASKS-426 item F: the roles of the user who asks (the roles the two workflow fixtures give their actions to)
+	ROLES = ("Quality User", "Quality Manager")
+
+	def __init__(self, doc, preview=PREVIEW, lot_app=True, standing=(), roles=ROLES):
+		self.doc, self.asked, self.applied, self.roles = doc, [], [], list(roles)
 		self.preview, self.lot_app, self.standing = preview, lot_app, list(standing)
 
 	def preview_withdrawal(self, certificate_doctype, certificate, lot, standing=None):
@@ -395,6 +403,8 @@ class Endpoint:
 			),
 			throw=_throw,
 			ValidationError=frappe.ValidationError,
+			PermissionError=frappe.PermissionError,
+			get_roles=lambda *a: list(self.roles),
 			clear_last_message=mock.Mock(),
 			log_error=mock.Mock(),
 			get_traceback=lambda: "the traceback",

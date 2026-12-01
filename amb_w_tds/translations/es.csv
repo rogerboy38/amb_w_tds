@@ -65,3 +65,6 @@
 "Approved certificate","Certificado aprobado",""
 "a grade row of the specification is not on the certificate: {0}","una fila de calificación de la especificación no está en el certificado: {0}",""
 "The reason has {0} characters; at most {1} fit. Shorten the reason.","El motivo tiene {0} caracteres; caben {1} como máximo. Acorte el motivo.",""
+"{0} {1}: the workflow gives the action {2} to the role {3}, and your user does not hold it. Nothing was changed.","{0} {1}: el flujo de trabajo da la acción {2} al rol {3}, y su usuario no lo tiene. No se cambió nada.",""
+"{0} {1}: your user does not hold the {2} permission on {0}, which this action needs. Nothing was changed. A System Manager can give it to your role in Role Permission Manager.","{0} {1}: su usuario no tiene el permiso {2} sobre {0}, que esta acción necesita. No se cambió nada. Un System Manager puede darlo a su rol en el Administrador de permisos de rol.",""
+"Not permitted","No permitido",""
