@@ -5,7 +5,9 @@ An amendment keeps its original's token, so one token can be carried by a cancel
 certificate and says "withdrawn" when every certificate of the token is cancelled. The page's own `get_context` and
 template are run, with the database and the redirect stood in for."""
 
+import inspect
 import os
+import re
 import types
 import unittest
 from unittest import mock
@@ -194,6 +196,63 @@ class TestTheCertificateInForce(unittest.TestCase):
 	def test_the_lookup_reads_by_the_token_only(self):
 		_context, _redirect, asked = scan([certificate(ORIGINAL, 1, "2026-11-01 10:00:00")])
 		self.assertEqual(asked[0], ("COA AMB", {"qr_token": TOKEN}))
+
+
+class TestThePageEscapesWhatItPrints(unittest.TestCase):
+	"""Review of TASKS-425 item F: a guest page. The framework's template environment does not escape by itself,
+	so each value of a certificate that the page prints carries the `e` filter. The template is rendered as the
+	framework renders it (no autoescape)."""
+
+	MARKUP = '<script>alert(1)</script>"x'
+	ESCAPED = "&lt;script&gt;alert(1)&lt;/script&gt;&#34;x"
+
+	def shown(self, docstatus, **values):
+		coa = frappe._dict(name="COA-1", coa_number=None, item_name=None, docstatus=docstatus)
+		coa.update(values)
+		return page(
+			frappe._dict(coa=coa, released=docstatus == 1, withdrawn=docstatus == 2, token=TOKEN, no_cache=1)
+		)
+
+	def test_the_withdrawn_block_escapes_the_number_and_the_name(self):
+		for field in ("coa_number", "name"):
+			with self.subTest(field=field):
+				html = self.shown(2, **{field: self.MARKUP})
+				self.assertIn("Certificate withdrawn", html)
+				self.assertIn(f"COA {self.ESCAPED} was cancelled", html)
+				self.assertNotIn("<script>", html)
+
+	def test_the_other_blocks_escape_the_number_and_the_product_name(self):
+		html = self.shown(1, coa_number=self.MARKUP, item_name=self.MARKUP)
+		self.assertIn("Authentic AMB certificate", html)
+		self.assertIn(f"<p><b>{self.ESCAPED}</b></p>", html)
+		self.assertIn(f"COA Number: <b>{self.ESCAPED}</b>", html)
+		self.assertNotIn("<script>", html)
+		html = self.shown(1, name=self.MARKUP)
+		self.assertIn(f"COA Number: <b>{self.ESCAPED}</b>", html)
+		self.assertNotIn("<script>", html)
+		for field in ("coa_number", "name"):
+			html = self.shown(0, **{field: self.MARKUP})
+			self.assertIn(f"COA {self.ESCAPED} exists but is not in a Released state.", html)
+			self.assertNotIn("<script>", html)
+
+	def test_plain_values_print_as_before(self):
+		html = self.shown(1, coa_number="COA-26-0001", item_name="Invented product")
+		self.assertIn("<p><b>Invented product</b></p>", html)
+		self.assertIn("COA Number: <b>COA-26-0001</b>", html)
+		self.assertIn("<p><b>Aloe vera product</b></p>", self.shown(1))
+		self.assertIn("COA COA-1 was cancelled", self.shown(2))
+
+	def test_every_value_the_template_prints_carries_the_filter(self):
+		with open(os.path.join(PKG, "www", "cv.html"), encoding="utf-8") as f:
+			source = f.read()
+		printed = re.findall(r"\{\{(.*?)\}\}", source)
+		self.assertEqual(len(printed), 4)
+		for expression in printed:
+			self.assertRegex(expression.strip(), r"^\(.*\)\|e$", expression)
+		# the framework's environment for web pages has no autoescape: the filter is what escapes
+		from frappe.utils import jinja
+
+		self.assertNotIn("autoescape", inspect.getsource(jinja))
 
 
 class TestAnAmendmentKeepsItsOriginalsToken(unittest.TestCase):

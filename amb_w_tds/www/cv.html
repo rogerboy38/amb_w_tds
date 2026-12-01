@@ -4,8 +4,8 @@
   {% if coa and released %}
     <div style="font-size:48px;color:#1f9d55">✓</div>
     <h2>Authentic AMB certificate</h2>
-    <p><b>{{ coa.item_name or "Aloe vera product" }}</b></p>
-    <p>COA Number: <b>{{ coa.coa_number or coa.name }}</b><br>
+    <p><b>{{ (coa.item_name or "Aloe vera product")|e }}</b></p>
+    <p>COA Number: <b>{{ (coa.coa_number or coa.name)|e }}</b><br>
        Status: <b>Released</b> · Approved by Ing. Daniel Flores</p>
     <p style="color:#888;font-size:13px">The full certificate PDF is the source of truth.
        If a PDF did not open, online verification is temporarily unavailable — the printed
@@ -13,12 +13,12 @@
   {% elif coa and withdrawn %}
     <div style="font-size:48px;color:#c0392b">&#10005;</div>
     <h2>Certificate withdrawn</h2>
-    <p>COA {{ coa.coa_number or coa.name }} was cancelled and is no longer in force. No current
+    <p>COA {{ (coa.coa_number or coa.name)|e }} was cancelled and is no longer in force. No current
        certificate replaces it under this code. Contact AMB Wellness for the certificate in force.</p>
   {% elif coa %}
     <div style="font-size:48px;color:#e0a800">!</div>
     <h2>Certificate found — not yet released</h2>
-    <p>COA {{ coa.coa_number or coa.name }} exists but is not in a Released state.</p>
+    <p>COA {{ (coa.coa_number or coa.name)|e }} exists but is not in a Released state.</p>
   {% else %}
     <div style="font-size:48px;color:#888">?</div>
     <h2>No matching certificate</h2>
