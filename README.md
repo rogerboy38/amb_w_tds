@@ -233,6 +233,7 @@ Phase F line.
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| 13.12.33 | 2026-11 | Fixes after the review of TASKS-425: an Approved certificate (and one in the approval chain) is not discarded; every grade row of the specification must be on the certificate; the withdrawal dialog keeps the typed reason at a refusal and a fault of the lot preview no longer stops the action; the guest page escapes what it prints; no migrate. |
 | 13.12.32 | 2026-11 | The grade mark of a certificate row is checked by the server at Review and at the final approval against the specification (TASKS-425, decision 448); no migrate. |
 | 13.12.31 | 2026-11 | Second round after the TEST rehearsal (TASKS-425): the QR scan shows the certificate in force (decision 435); the Work Order follows the lot; no Error Log at the cancel, no Rename / Delete in the menu of an Approved COA AMB2; a mandatory reason before a release is withdrawn (decisions 442, 446); a confirmation before the final approval (decision 447); no migrate. |
 | 13.12.30 | 2026-11 | Grade rows (decisions 430, 432): a specification row can be a grade row; the certificate row gets a dropdown Accepted / Held / Rejected (Spanish labels by translation); a Held row blocks the final approval. Migrate. |

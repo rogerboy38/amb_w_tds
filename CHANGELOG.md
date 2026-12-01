@@ -1,5 +1,32 @@
 # Changelog
 
+## 13.12.33 — 2026-11
+
+**Code only; no DocType change, no patch, no fixture, no migrate.** A backend restart (web + workers), `bench --site <site> clear-cache`, and the assets (the two certificate form scripts changed). Fixes after the review of TASKS-425; each is one commit and names the item of 13.12.31 or 13.12.32 it belongs to. The fix of item G.1 needs 13.12.32; the others apply on 13.12.31 without it.
+
+### Item D (13.12.31): an Approved certificate is not discarded
+- The framework's Discard (the form's "Discard", `frappe.desk.form.save.discard`, `Document.discard`) sets docstatus 2 by a direct write on a docstatus-0 document and runs `before_discard` and `on_discard` only: no validate, no cancel hook. An Approved certificate is at docstatus 0 on both types, so anyone with write could discard it: no reason, the lot's release not withdrawn, the Approved lock not asked, and the certificate then deletable.
+- Now refused in `before_discard` of both certificates (`certificate_rules.refuse_discard`), judged on the stored state, for every role: **Approved** ("... is Approved: it cannot be discarded. A Quality Manager must Reject it to Draft first, with a reason."), and **Validated** and **Pending Supervisor** (the approval chain: the workflow's way back to Draft is role-checked, the Discard is not).
+- **Discarded as before:** a Draft, a certificate without a state, and the two states no transition enters (Saved, Auto Approved). Nothing was released or approved there.
+- Tests: `tests/test_discard_refused_425.py`.
+
+### Item G.1 (13.12.32): every grade row of the specification must be on the certificate
+- The check could be sidestepped: an unmarked certificate row with no row of its name in the specification was not judged, and a row of the specification that the certificate did not carry was not judged. So a grade row renamed, left without a name, deleted or turned into a title row passed Review and the final approval.
+- Now a name that stands N times as a grade row in the specification must stand N times as a marked test row on the certificate; each one that lacks is told in the same refusal: "a grade row of the specification is not on the certificate: <names>". A row that is there unmarked is told once, as before.
+- **Unchanged:** a row of the specification that is NOT a grade row may be omitted on the certificate. Other saves than Review and the final approval are not judged.
+- **For ruling:** whether a certificate may omit a grade row of its specification. Built: refused. A certificate stored before this version that lacks one is refused at its next Review or final approval; "Load TDS Parameters" brings the rows back (it clears entered results).
+- This replaces the sentence of 13.12.32 "A row of the specification that the certificate does not carry is not judged by this rule": it now holds for rows that are not grade rows only.
+- Tests: `tests/test_grade_mark_check_425.py`.
+
+### Items D and E (13.12.31): two points of the forms
+- **The typed reason is not lost.** The withdrawal dialog was closed before the server answered, so a refusal lost the reason. It is now closed only when the withdrawal was carried out; on a refusal it stays open with the reason as typed. The reason field carries the server's limit (500), and a longer reason is said in the dialog instead of being sent.
+- **A fault of the lot app's preview does not stop the action.** `release_preview` caught a refusal of the lot app only; any other fault of its preview stopped every final approval and every Reject from the form. Such a fault is now written to the Error Log under the title "Certificate release preview failed" and the dialog is told that there is no preview: it says that the records cannot be listed and still asks the reason, or the confirmation. The server's rules are unchanged: a withdrawal without a reason is refused as before.
+- Tests: `tests/test_withdrawal_reason_425.py`, `tests/test_final_approval_confirmation_425.py`.
+
+### Item F (13.12.31): the guest page escapes what it prints
+- `/cv` is open to guests and the framework's templates do not escape by themselves. The number printed by the "withdrawn" block, and the number and the product name printed by the other blocks, are now escaped. The line of the "released" block that names a fixed approver is not changed (not in this task).
+- Tests: `tests/test_qr_lookup_425.py`.
+
 ## 13.12.32 — 2026-11
 
 **Code only; no DocType change, no patch, no fixture, no migrate.** A backend restart (web + workers) and `bench --site <site> clear-cache`. On top of the grade rows of 13.12.30; on its own commit, so it can be held back: 13.12.31 can be installed without it.
