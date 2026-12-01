@@ -375,6 +375,8 @@ class Endpoint:
 
 	def __init__(self, doc, preview=PREVIEW, lot_app=True, standing=(), roles=ROLES):
 		self.doc, self.asked, self.applied, self.roles = doc, [], [], list(roles)
+		# TASKS-426 item H.1: the Items of the site, code -> name (none, unless a test stores one)
+		self.items = {}
 		self.preview, self.lot_app, self.standing = preview, lot_app, list(standing)
 
 	def preview_withdrawal(self, certificate_doctype, certificate, lot, standing=None):
@@ -396,7 +398,11 @@ class Endpoint:
 		flows = workflows()
 		self.fake = types.SimpleNamespace(
 			get_doc=mock.Mock(return_value=self.doc),
-			db=types.SimpleNamespace(get_value=lambda dt, filters, field: filters["document_type"]),
+			db=types.SimpleNamespace(
+				get_value=lambda dt, filters, field: (
+					self.items.get(filters) if dt == "Item" else filters["document_type"]
+				)
+			),
 			get_cached_doc=lambda dt, name: frappe._dict(
 				states=[frappe._dict(s) for s in flows[name]["states"]],
 				transitions=[frappe._dict(t) for t in flows[name]["transitions"]],

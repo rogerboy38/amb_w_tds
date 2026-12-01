@@ -141,6 +141,62 @@ class TestWhatTheConfirmationIsTold(unittest.TestCase):
 				self.assertEqual(answer["records"], PASSED["records"])
 				e.doc.check_permission.assert_called_with("read")
 
+	def named(self, doctype, items, item_name="", product="ITEM-1"):
+		"""The answer's `product_name` for a certificate of `product` whose own `item_name` is `item_name`, on a
+		site whose Items are `items` (code -> name)."""
+		doc = pending(doctype)
+		doc.product_item, doc.item_name = product, item_name
+		with Endpoint(doc) as e:
+			e.items = dict(items)
+			return api.for_action(doctype, "COA-1", "Approve")["product_name"]
+
+	def test_the_products_name_is_read_from_the_item(self):
+		"""TASKS-426 item H.1. The TASKS-425 site run: the certificates carried no `item_name` (it is fetched from
+		the specification, which had none), so the confirmation could show only the code."""
+		for doctype in BOTH:
+			with self.subTest(doctype=doctype):
+				for empty in ("", None):
+					self.assertEqual(
+						self.named(doctype, {"ITEM-1": "Invented powder"}, item_name=empty), "Invented powder"
+					)
+				# the Item's name, not the copy the certificate keeps from its specification
+				self.assertEqual(
+					self.named(doctype, {"ITEM-1": "Invented powder"}, item_name="An older name"),
+					"Invented powder",
+				)
+				# the name of the certificate's product, not of another Item
+				self.assertEqual(
+					self.named(doctype, {"ITEM-1": "Invented powder", "ITEM-2": "Another"}, product="ITEM-2"),
+					"Another",
+				)
+
+	def test_an_item_without_a_name_and_a_certificate_without_a_product(self):
+		for doctype in BOTH:
+			with self.subTest(doctype=doctype):
+				# no such Item, or an Item without a name: the certificate's own copy, when it has one
+				self.assertEqual(self.named(doctype, {}, item_name="Invented product"), "Invented product")
+				self.assertEqual(
+					self.named(doctype, {"ITEM-1": ""}, item_name="Invented product"), "Invented product"
+				)
+				self.assertIsNone(self.named(doctype, {}))
+				# no product on the certificate: no Item is read
+				self.assertIsNone(self.named(doctype, {None: "never read", "": "never read"}, product=None))
+				self.assertIsNone(self.named(doctype, {"": "never read"}, product=""))
+
+	def test_the_name_is_read_and_nothing_is_written(self):
+		doc = pending("COA AMB")
+		with Endpoint(doc) as e:
+			e.items = {"ITEM-1": "Invented powder"}
+			read = []
+			keep = e.fake.db.get_value
+			e.fake.db.get_value = lambda dt, filters, field: read.append((dt, filters, field)) or keep(
+				dt, filters, field
+			)
+			api.approval("COA AMB", "COA-1")
+		self.assertIn(("Item", "ITEM-1", "item_name"), read)
+		self.assertEqual([r for r in read if r[0] == "Item"], [("Item", "ITEM-1", "item_name")])
+		self.assertEqual(vars(e.fake.db).keys(), {"get_value"})  # the stand-in database can only read
+
 	def test_both_items_of_a_lot_record_are_told(self):
 		answer, _e = self.ask(lot_items=("ITEM-CURRENT", "ITEM-WO"))
 		self.assertEqual(answer["lot_items"], ["ITEM-CURRENT", "ITEM-WO"])
@@ -364,6 +420,16 @@ class FormBase:
 		self.assertEqual(self.lines(lot_items=["ITEM-A", "ITEM-B"])[3], "Items of the lot: ITEM-A, ITEM-B")
 		self.assertEqual(self.lines(lot_items=[])[3], "Item of the lot: none is named on the lot record.")
 
+	def test_the_products_name_stands_beside_its_code(self):
+		"""TASKS-426 item H.1: the name the server reads from the Item is printed with the code, escaped."""
+		self.assertEqual(
+			self.lines(product="9907", product_name="Invented powder")[1], "Product: 9907 (Invented powder)"
+		)
+		self.assertEqual(
+			self.lines(product="9907", product_name="Powder <b>200:1</b>")[1],
+			"Product: 9907 (Powder &lt;b&gt;200:1&lt;/b&gt;)",
+		)
+
 	def test_the_product_without_a_name_and_no_product(self):
 		self.assertEqual(self.lines(product_name=None)[1], "Product: ITEM-1")
 		self.assertEqual(self.lines(product_name="ITEM-1")[1], "Product: ITEM-1")
@@ -481,6 +547,8 @@ class TestTheConfirmationSaysWhatTheApprovalThenWrites(unittest.TestCase):
 			live.running(both_apps.APPROVER),
 			mock.patch.object(api, "_certificate", lambda dt, n: certificate),
 			mock.patch.object(rules, "lot_items", lambda lot: ["ITEM-1"]),
+			# TASKS-426 item H.1: the Item is not read here (no site); the product's name is not this test's subject
+			mock.patch.object(api, "product_name", lambda doc: doc.get("item_name")),
 		):
 			answer = api.approval("COA AMB2", "COA2-1")
 		live.approve("COA AMB2", "COA2-1", "LOT", result=result)

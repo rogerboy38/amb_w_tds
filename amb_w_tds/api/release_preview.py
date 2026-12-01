@@ -211,10 +211,20 @@ def approves(doc, action):
 	return any(state == rules.APPROVED for state, _docstatus in next_states(doc, action))
 
 
+def product_name(doc):
+	"""TASKS-426 item H.1: the name of the certificate's product, read from the Item (`Item.item_name` of
+	`product_item`), so that the confirmation shows a name and not only a code. The certificate's own `item_name`
+	is a copy fetched from its specification and is empty where the specification carries none (every certificate
+	of the TASKS-425 site run); it is used only when the Item gives no name. None when there is neither."""
+	product = doc.get("product_item")
+	named = frappe.db.get_value("Item", product, "item_name") if product else None
+	return named or doc.get("item_name") or None
+
+
 @frappe.whitelist()
 def approval(doctype, name):
 	"""TASKS-425 item E (decision 447), for the confirmation the forms show before the final approval: the
-	certificate's product, its lot, the lot's item or items (`certificate_rules.lot_items`: both item fields of the
+	certificate's product (its code, and its name as the Item carries it: `product_name`), its lot, the lot's item or items (`certificate_rules.lot_items`: both item fields of the
 	lot record), its Held rows, and what the lot would become, from the lot app's `preview_approval` with the
 	certificates that still stand for the lot, as the real approval passes them. Read only; it decides nothing: the
 	server's rules for the approval are what they were.
@@ -234,7 +244,7 @@ def approval(doctype, name):
 	answer = _answer(doc, lot, asked)
 	answer.update(
 		product=doc.get("product_item") or None,
-		product_name=doc.get("item_name") or None,
+		product_name=product_name(doc),
 		lot_items=(rules.lot_items(lot) or []) if lot else [],
 		held_rows=held,
 		result=result or None,
