@@ -350,6 +350,13 @@ def stored(doctype, state, docstatus=0, lot="LOT-1", name="COA-1"):
 	d.has_permission = lambda permtype="read", **kw: permtype in d.permissions
 	d.as_dict = lambda: {"doctype": doctype, "name": name}
 	d.cancel = mock.Mock()
+	# Review of TASKS-426 (R3): what a plain cancel uses of the document: `set` (recorded in `d.sets`), the meta's
+	# `has_field` (the fields of `d.fields`), the timeline comment; `db_set` must not be used
+	d.sets, d.fields = [], {rules.STATE_FIELD[doctype]}
+	d.set = lambda field, value: (d.sets.append((field, value)), setattr(d, field, value))[0]
+	d.meta = types.SimpleNamespace(has_field=lambda field: field in d.fields)
+	d.add_comment = mock.Mock()
+	d.db_set = mock.Mock(side_effect=AssertionError("nothing is written past the cancel"))
 	return d
 
 
@@ -626,15 +633,82 @@ class TestTheCallThatCarriesTheReason(unittest.TestCase):
 		self.assertEqual(e.applied, [])
 		e.doc.cancel.assert_not_called()
 
+	def plain_cancel(self, doc, flow=None, refuse=None):
+		"""`withdraw` without an action. -> what happened to the document, in order."""
+		log = []
+
+		def cancel():
+			log.append(("cancel", doc.workflow_state_1, rules.withdrawal_reason(doc)))
+			if refuse:
+				raise refuse
+
+		doc.cancel.side_effect = cancel
+		doc.add_comment.side_effect = lambda *a: log.append(("comment", *a))
+		real_set = doc.set
+		doc.set = lambda field, value: (log.append(("set", field, value)), real_set(field, value))[0]
+		with Endpoint(doc) as e:
+			with mock.patch.object(api, "_workflow", (lambda doctype: flow) if flow else api._workflow):
+				if refuse:
+					with self.assertRaises(type(refuse)):
+						api.withdraw("COA AMB", "COA-1", None, REASON)
+				else:
+					self.assertIs(api.withdraw("COA AMB", "COA-1", None, REASON), doc)
+		self.assertEqual(e.applied, [])
+		doc.db_set.assert_not_called()
+		return log
+
 	def test_a_plain_cancel_of_a_shared_customer_certificate_with_its_reason(self):
-		with Endpoint(stored("COA AMB", "Certificate Shared", docstatus=1)) as e:
-			seen = []
-			e.doc.cancel.side_effect = lambda: seen.append(rules.withdrawal_reason(e.doc))
-			e.doc.db_set = mock.Mock()
-			self.assertIs(api.withdraw("COA AMB", "COA-1", None, REASON), e.doc)
-			# the cancelled certificate reads Cancelled, as after the workflow's own Cancel, not "Certificate Shared"
-			e.doc.db_set.assert_called_once_with("workflow_state_1", "Cancelled", update_modified=False)
-		self.assertEqual((seen, e.applied), ([REASON], []))
+		"""Review of TASKS-426 (R3): the workflow's cancelled state is set BEFORE the cancel, so the cancel's own
+		update writes it (and its Version shows it); then the "Workflow" comment, as after the workflow's own Cancel.
+		Nothing is written past the cancel."""
+		doc = stored("COA AMB", "Certificate Shared", docstatus=1)
+		self.assertEqual(
+			self.plain_cancel(doc),
+			[
+				("set", "workflow_state_1", "Cancelled"),
+				# the cancelled certificate reads Cancelled, not "Certificate Shared", when the cancel writes it
+				("cancel", "Cancelled", REASON),
+				("comment", "Workflow", "Cancelled"),
+			],
+		)
+
+	def test_a_state_that_is_already_right_is_not_set_again(self):
+		doc = stored("COA AMB", "Cancelled", docstatus=1)
+		self.assertEqual(self.plain_cancel(doc), [("cancel", "Cancelled", REASON)])
+
+	def test_a_workflow_with_several_cancelled_states_or_none_leaves_the_state_alone(self):
+		def flow(*states):
+			return frappe._dict(
+				states=[frappe._dict(state=state, doc_status=status) for state, status in states],
+				transitions=[],
+			)
+
+		two = flow(("Certificate Shared", "1"), ("Cancelled", "2"), ("Voided", "2"))
+		none = flow(("Certificate Shared", "1"))
+		twice = flow(("Certificate Shared", "1"), ("Cancelled", "2"), ("Cancelled", 2))
+		for workflow, expected in ((two, None), (none, None), (twice, "Cancelled")):
+			with mock.patch.object(api, "_workflow", lambda doctype: workflow):
+				self.assertEqual(api.cancelled_state("COA AMB"), expected)
+		with mock.patch.object(api, "_workflow", lambda doctype: None):
+			self.assertIsNone(api.cancelled_state("COA AMB"))
+		for workflow in (two, none):
+			doc = stored("COA AMB", "Certificate Shared", docstatus=1)
+			self.assertEqual(
+				self.plain_cancel(doc, flow=workflow), [("cancel", "Certificate Shared", REASON)]
+			)
+
+	def test_a_certificate_type_without_the_state_field_is_cancelled_and_nothing_is_set(self):
+		"""Review of TASKS-426 (R10): the state field of COA AMB is a Custom Field of the fixture; where it is
+		absent the cancel is carried out and no state and no comment is written."""
+		doc = stored("COA AMB", "Certificate Shared", docstatus=1)
+		doc.fields = set()
+		self.assertEqual(self.plain_cancel(doc), [("cancel", "Certificate Shared", REASON)])
+
+	def test_a_cancel_that_is_refused_leaves_no_comment(self):
+		doc = stored("COA AMB", "Certificate Shared", docstatus=1)
+		log = self.plain_cancel(doc, refuse=frappe.ValidationError("refused by a rule of the cancel"))
+		self.assertEqual([step[0] for step in log], ["set", "cancel"])
+		self.assertEqual(rules.withdrawal_reason(doc), "")
 
 	def test_the_cancelled_state_is_the_workflows_one_state_at_docstatus_2(self):
 		with Endpoint(stored("COA AMB", "Certificate Shared", docstatus=1)):

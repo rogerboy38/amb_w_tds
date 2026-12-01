@@ -316,13 +316,20 @@ def withdraw(doctype, name, action=None, reason=None):
 			from frappe.model.workflow import apply_workflow
 
 			return apply_workflow(doc.as_dict(), action)
-		doc.cancel()
-		# the scratch-site run of TASKS-425: a plain cancel leaves the workflow state as it was ("Certificate Shared"
-		# on a cancelled certificate); the workflow's own Cancel writes its cancelled state. Without an action the
-		# same state is written here, when the workflow has exactly one state at docstatus 2. Who may cancel is not
-		# changed: the framework's cancel permission decided, above.
+		# The scratch-site run of TASKS-425: a plain cancel left the workflow state as it was ("Certificate Shared" on
+		# a cancelled certificate). The workflow's cancelled state is set on the document BEFORE the cancel, as the
+		# framework's own workflow action does (`frappe.model.workflow.apply_workflow`: `doc.set`, `doc.cancel()`,
+		# then a "Workflow" comment), when the workflow has exactly one state at docstatus 2 and the certificate type
+		# has the state field. The cancel's own update then writes it, and the cancel's Version shows it beside the
+		# docstatus; nothing is written after the cancel. A cancel runs no `before_validate`, `validate` or
+		# workflow validation, and the rules of the cancel (`before_cancel`, `on_cancel`) read the reason and the
+		# lot, not the state. A cancel that is refused writes nothing. Who may cancel is not changed.
 		state = cancelled_state(doc.doctype)
 		field = rules.STATE_FIELD.get(doc.doctype)
-		if state and field and getattr(doc, field, None) != state:
-			doc.db_set(field, state, update_modified=False)
+		moves = bool(state and field and doc.meta.has_field(field) and doc.get(field) != state)
+		if moves:
+			doc.set(field, state)
+		doc.cancel()
+		if moves:
+			doc.add_comment("Workflow", _(state))
 		return doc
