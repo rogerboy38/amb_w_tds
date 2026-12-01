@@ -255,6 +255,75 @@ class TestThePageEscapesWhatItPrints(unittest.TestCase):
 		self.assertNotIn("autoescape", inspect.getsource(jinja))
 
 
+class TestThePageSaysNothingAboutTheApprover(unittest.TestCase):
+	"""TASKS-426 item A (decision 449): the released block prints nothing about who approved: no name, no title, no
+	role. It ends at the status. Only the certificate's own values (the product's name, the number) are printed."""
+
+	APPROVER_WORDS = (
+		"approved by",
+		"approver",
+		"signed by",
+		"released by",
+		"authorized by",
+		"ing.",
+		"manager",
+	)
+
+	def released_block(self, html):
+		start = html.index("Authentic AMB certificate")
+		return html[start : html.index("The full certificate PDF", start)]
+
+	def shared(self, **values):
+		coa = frappe._dict(
+			name="COA-26-0001", coa_number="COA-26-0001", item_name="Invented product", docstatus=1
+		)
+		coa.update(values)
+		return page(frappe._dict(coa=coa, released=True, withdrawn=False, token=TOKEN, no_cache=1))
+
+	def test_the_block_ends_at_the_status(self):
+		block = self.released_block(self.shared())
+		# nothing stands between the status and the end of its paragraph
+		self.assertRegex(block, r"Status: <b>Released</b></p>\s*<p[^>]*>$")
+		self.assertEqual(block.count("Released"), 1)
+
+	def test_no_word_about_an_approver_in_the_page_of_a_shared_certificate(self):
+		context, redirect, _asked = scan([certificate(ORIGINAL, 1, "2026-11-01 10:00:00")])
+		self.assertIsNone(redirect)
+		for html in (page(context), self.shared()):
+			for word in self.APPROVER_WORDS:
+				self.assertNotIn(word, html.lower(), word)
+
+	def test_all_the_text_of_the_block_is_these_lines(self):
+		text = re.sub(r"<[^>]+>", " ", self.released_block(self.shared()))
+		self.assertEqual(
+			" ".join(text.split()),
+			"Authentic AMB certificate Invented product COA Number: COA-26-0001 Status: Released",
+		)
+
+	def test_an_approver_stored_on_the_certificate_is_not_printed(self):
+		"""Whatever the certificate carries about its approval, the page prints none of it (the lookup does not even
+		read such a field)."""
+		html = self.shared(
+			approved_by="ZZ-INVENTED-APPROVER", approver="ZZ-INVENTED-APPROVER", owner="ZZ-INVENTED-APPROVER"
+		)
+		self.assertNotIn("ZZ-INVENTED-APPROVER", html)
+		for field in coa_qr.TOKEN_FIELDS:
+			self.assertNotRegex(field, r"approv|sign|owner|modified_by|user", field)
+
+	def test_no_other_block_names_an_approver(self):
+		for docstatus in (0, 2, None):
+			coa = (
+				None
+				if docstatus is None
+				else frappe._dict(name="COA-1", coa_number=None, docstatus=docstatus)
+			)
+			html = page(
+				frappe._dict(coa=coa, released=False, withdrawn=docstatus == 2, token=TOKEN, no_cache=1)
+			)
+			for word in self.APPROVER_WORDS:
+				self.assertNotIn(word, html.lower(), (docstatus, word))
+
+
 class TestAnAmendmentKeepsItsOriginalsToken(unittest.TestCase):
 	def test_a_token_that_is_there_is_kept_at_the_share(self):
 		"""`get_or_create_token` (run at every share): the amendment arrives with its original's token, copied by

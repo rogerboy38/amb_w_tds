@@ -6,6 +6,8 @@ carry the token (an amendment keeps its original's), the one in force is shown; 
 certificate; when every certificate of the token is cancelled the page says "withdrawn". Fail-safe: if the token is unknown or
 no reachable shared PDF exists, render a minimal confirmation page (NOT a data dump) instead of
 erroring — the printed PDF in hand stays the source of truth. Guest-accessible.
+TASKS-426 item A (decision 449): the page prints nothing about who approved a certificate (no name, no title, no
+role): the released block ends at the status.
 """
 import frappe
 
