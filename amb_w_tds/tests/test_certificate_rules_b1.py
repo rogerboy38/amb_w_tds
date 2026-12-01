@@ -138,6 +138,23 @@ def _original_coa_0(doctype, name=None, fields=None, *a, **k):
 	return None
 
 
+# TASKS-425 item D (decision 446): a withdrawal (the Reject of an Approved certificate, the cancel of a COA AMB) is
+# refused without a reason. The tests written before that rule pin other things about those saves; inside their
+# stand-in sites every certificate's withdrawal has this reason, and the comment that keeps it on the certificate is
+# stood in for (their documents are built without the framework). The rule itself is tested in
+# `test_withdrawal_reason_425`, which uses neither.
+GIVEN_REASON = "a reason given by the test"
+
+
+@contextmanager
+def every_withdrawal_has_a_reason():
+	with (
+		mock.patch.object(rules, "withdrawal_reason", lambda doc: GIVEN_REASON),
+		mock.patch.object(rules, "keep_withdrawal_reason", mock.Mock()) as kept,
+	):
+		yield kept
+
+
 @contextmanager
 def site(
 	user="approver",
@@ -186,6 +203,7 @@ def site(
 	)
 	with ExitStack() as stack:
 		stack.enter_context(mock.patch.object(rules, "frappe", fake))
+		stack.enter_context(every_withdrawal_has_a_reason())  # TASKS-425 item D
 		# TASKS-385: the type check now reads the product's Item; on this stand-in site no product is an Item, so no
 		# type is judged here (the type has its own tests in test_certificate_links_b2).
 		stack.enter_context(mock.patch.object(api, "frappe", fake))

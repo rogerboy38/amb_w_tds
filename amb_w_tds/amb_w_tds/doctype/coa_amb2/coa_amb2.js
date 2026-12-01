@@ -20,6 +20,11 @@ frappe.ui.form.on('COA AMB2', {
         }
     },
     
+    // TASKS-425 item D: asked before every workflow action; see `release_action_prompt` below
+    before_workflow_action: function(frm) {
+        return release_action_prompt(frm);
+    },
+
     linked_tds: function(frm) {
         if (frm.doc.linked_tds) {
             // Check if draft TDS is selected (show warning)
@@ -463,6 +468,111 @@ function show_lot_hold_line(frm) {
             frm.dashboard.set_headline_alert(text + " " + tail, "orange");
         },
     });
+}
+
+// ============================================================
+// TASKS-425 item D (decisions 442, 446): a warning with a mandatory reason before a release is withdrawn
+// ============================================================
+// When a workflow action is chosen the server is asked what it will do (`release_preview.for_action`: the kind is
+// decided there, from the stored certificate and its workflow). For an action that takes a release away from a lot
+// the dialog shows the certificate, the lot records that will change and what each becomes (the lot app's preview,
+// as the server sends it) and asks a reason. With a reason the action is run by `release_preview.withdraw`, which
+// carries it; the framework's own call is not made (it cannot carry a reason, and the server refuses a withdrawal
+// without one on every path). Every other action goes on as before.
+function release_action_prompt(frm) {
+    const action = frm.selected_workflow_action;
+    return new Promise((resolve) => {
+        frappe.call({
+            method: 'amb_w_tds.api.release_preview.for_action',
+            args: { doctype: frm.doctype, name: frm.doc.name, action: action },
+            callback: (r) => {
+                const preview = r.message || {};
+                if (preview.kind === 'withdrawal') {
+                    // this dialog takes the action over: the promise is left unsettled, so the framework's call
+                    // (`apply_workflow`, without a reason) is never made
+                    frappe.dom.unfreeze();
+                    frm.selected_workflow_action = null;
+                    ask_withdrawal_reason(frm, action, preview);
+                    return;
+                }
+                resolve();
+            },
+            error: () => {
+                // what the action does could not be read: it is not run
+                frappe.dom.unfreeze();
+                frm.selected_workflow_action = null;
+            },
+        });
+    });
+}
+
+// "Passed", or "Passed (Inherited)" when the lot app names where the status comes from
+function lot_status_text(status, source) {
+    const esc = frappe.utils.escape_html;
+    const text = esc(__(status || 'Pending'));
+    return source ? text + ' (' + esc(__(source)) + ')' : text;
+}
+
+// The lines of the withdrawal dialog, as text (every name escaped). One line per lot record, in the order and with
+// the values of the server's preview.
+function withdrawal_lines(doctype, name, action, preview) {
+    const esc = frappe.utils.escape_html;
+    const lines = [__('"{0}" on {1} {2} takes its release away from the lot.', [__(action), __(doctype), esc(name)])];
+    const records = preview.records || [];
+    if (!preview.lot) {
+        lines.push(__('This certificate names no lot record: no lot record changes. A reason is still required.'));
+    } else if (preview.refused) {
+        lines.push(__('The lot app refuses this action for lot record {0}: {1}', [esc(preview.lot), esc(preview.refused)]));
+    } else if (!preview.available) {
+        lines.push(__('Lot record {0}: the records that will change cannot be listed here, because the lot app on this site does not provide the preview. The action itself is not changed by that.', [esc(preview.lot)]));
+    } else {
+        if (!records.length) {
+            lines.push(__('No lot record changes.'));
+        } else {
+            lines.push(__('Lot records that will change:'));
+        }
+        records.forEach((row) => {
+            if (row.from === row.to) {
+                lines.push(__('Lot record {0} (level {1}): stays {2}; only what it records about this certificate is written.', [esc(row.record), esc(row.level), lot_status_text(row.to, row.source_to)]));
+            } else {
+                lines.push(__('Lot record {0} (level {1}): {2} becomes {3}.', [esc(row.record), esc(row.level), esc(__(row.from || 'Pending')), lot_status_text(row.to, row.source_to)]));
+            }
+        });
+        if (preview.outcome) {
+            lines.push(__('For the lot of this certificate: {0}.', [esc(preview.outcome)]));
+        }
+    }
+    lines.push(__('Give the reason. It is kept on the certificate and written into the history of each lot record that changes.'));
+    return lines;
+}
+
+function ask_withdrawal_reason(frm, action, preview) {
+    const lines = withdrawal_lines(frm.doctype, frm.doc.name, action, preview);
+    const d = new frappe.ui.Dialog({
+        title: __('Withdraw the release'),
+        fields: [
+            { fieldtype: 'HTML', fieldname: 'what', options: lines.map((line) => '<p>' + line + '</p>').join('') },
+            { fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason for the withdrawal'), reqd: 1 },
+        ],
+        primary_action_label: __(action),
+        primary_action: (values) => {
+            const reason = ((values && values.reason) || '').trim();
+            if (!reason) {
+                frappe.msgprint(__('A reason is required.'));
+                return;
+            }
+            d.hide();
+            frappe.call({
+                method: 'amb_w_tds.api.release_preview.withdraw',
+                args: { doctype: frm.doctype, name: frm.doc.name, action: action, reason: reason },
+                freeze: true,
+                callback: () => frm.reload_doc(),
+            });
+        },
+        secondary_action_label: __('Do not withdraw'),
+        secondary_action: () => d.hide(),
+    });
+    d.show();
 }
 
 // TASKS-425 item G.4 (decision 448): an Approved internal certificate cannot be renamed or deleted (the server

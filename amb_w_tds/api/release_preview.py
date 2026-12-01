@@ -1,0 +1,170 @@
+"""TASKS-425 item D (decisions 442 and 446): what a workflow action on a certificate will do to its lot, asked
+BEFORE the action, and the one way to withdraw a release with its reason.
+
+The lot app (amb_w_spc) owns the lot's status, the walk down the hierarchy and the history rows; this app asks it,
+late-bound (`certificate_rules._find_spc`), so this app keeps installing without it. The forms of COA AMB and COA
+AMB2 call `for_action` when a workflow action is chosen: for an action that takes a release away from a lot they
+show what it answers and ask the reason, then call `withdraw`. Nothing here decides a rule: the server refuses a
+withdrawal without a reason on every path, whatever the form did (`certificate_rules.refuse_withdrawal_without_reason`).
+
+Reads write nothing. With a lot app from before TASKS-425 (no `preview_withdrawal`) the answer says so
+(`available` false) and the dialog shows no list; the action itself is not changed by that.
+"""
+
+import frappe
+from frappe import _
+from frappe.utils import cint
+
+from amb_w_tds import certificate_rules as rules
+
+WITHDRAWAL = "withdrawal"
+PREVIEW_WITHDRAWAL = "preview_withdrawal"
+
+
+def _certificate(doctype, name):
+	"""The stored certificate, for a user who may read it. Only the two certificate types are served."""
+	if doctype not in rules.STATE_FIELD:
+		frappe.throw(_("{0} is not a certificate.").format(doctype), title=_("Certificate"))
+	doc = frappe.get_doc(doctype, name)
+	doc.check_permission("read")
+	return doc
+
+
+def _workflow(doctype):
+	"""The certificate's active workflow (its states and transitions), or None."""
+	name = frappe.db.get_value("Workflow", {"document_type": doctype, "is_active": 1}, "name")
+	return frappe.get_cached_doc("Workflow", name) if name else None
+
+
+def next_states(doc, action):
+	"""[(next state, its docstatus)] of the workflow action `action` from the certificate's stored state, for every
+	transition of that name (one per role), each state once. Empty without a workflow or such an action."""
+	workflow = _workflow(doc.doctype)
+	if not workflow or not action:
+		return []
+	docstatus_of = {row.get("state"): cint(row.get("doc_status")) for row in workflow.get("states") or []}
+	state = rules.state_of(doc)
+	found = []
+	for row in workflow.get("transitions") or []:
+		if row.get("state") == state and row.get("action") == action:
+			target = (row.get("next_state"), docstatus_of.get(row.get("next_state")))
+			if target not in found:
+				found.append(target)
+	return found
+
+
+def withdraws(doc, action=None):
+	"""True when `action` on the stored certificate takes a release away from a lot (decision 442), by the same two
+	rules the server enforces: an Approved certificate (not submitted) that goes to another state without being
+	submitted (`certificate_rules.leaves_approved`: the Reject), and the cancel of a submitted COA AMB
+	(`withdraw_on_cancel`). Without `action`: a plain cancel of a submitted COA AMB."""
+	approved = cint(doc.docstatus) == 0 and rules.state_of(doc) == rules.APPROVED
+	shared = cint(doc.docstatus) == 1 and doc.doctype in rules.SHARED_STATE
+	if not action:
+		return shared
+	for state, docstatus in next_states(doc, action):
+		if approved and state != rules.APPROVED and docstatus != 1:
+			return True
+		if shared and docstatus == 2:
+			return True
+	return False
+
+
+def _lot_preview(function, *args, **kwargs):
+	"""-> {"available", "preview", "refused"}: what the lot app's preview answers; or `refused`, its message, when
+	it refuses what the real call would refuse; or `available` False when the lot app or the function is not there."""
+	found, _why, _absent = rules._find_spc(function)
+	if found is None:
+		return {"available": False, "preview": {}, "refused": None}
+	try:
+		return {"available": True, "preview": found(*args, **kwargs) or {}, "refused": None}
+	except frappe.ValidationError as e:
+		# the refusal is shown in the dialog, not as a message of its own
+		frappe.clear_last_message()
+		return {"available": True, "preview": {}, "refused": str(e)}
+
+
+NO_LOT = {"available": True, "preview": {}, "refused": None}
+
+
+def _answer(doc, lot, asked):
+	"""The dialog's data: the certificate, its lot, and the lot app's preview as it came (`records` in the order the
+	real call writes them; the lot itself is not always among them)."""
+	preview = asked["preview"]
+	return {
+		"doctype": doc.doctype,
+		"name": doc.name,
+		"lot": lot or None,
+		# False: the lot app on this site has no preview (older than TASKS-425), so no list can be shown
+		"available": asked["available"],
+		"refused": asked["refused"],
+		"becomes": preview.get("becomes"),
+		"outcome": preview.get("outcome"),
+		"records": [
+			{
+				"record": row.get("record"),
+				"level": row.get("level"),
+				"from": row.get("from"),
+				"to": row.get("to"),
+				"source_to": row.get("source_to"),
+			}
+			for row in preview.get("records") or []
+		],
+	}
+
+
+@frappe.whitelist()
+def withdrawal(doctype, name):
+	"""What taking this certificate's release away would do: the lot records that would change and what each would
+	become, from the lot app's `preview_withdrawal`, with the certificates that still stand for the lot as the real
+	withdrawal passes them. A certificate without a lot changes no lot record (`lot` None, no records). Read only."""
+	doc = _certificate(doctype, name)
+	lot = doc.get("batch_reference")
+	asked = NO_LOT
+	if lot:
+		standing = rules.standing_certificates(lot, doc.doctype, doc.name)
+		asked = _lot_preview(PREVIEW_WITHDRAWAL, doc.doctype, doc.name, lot, standing=standing)
+	return _answer(doc, lot, asked)
+
+
+@frappe.whitelist()
+def for_action(doctype, name, action=None):
+	"""Asked by the two forms when a workflow action is chosen: -> {"kind": "withdrawal", ...`withdrawal`} when the
+	action takes a release away from a lot, else {"kind": None}. The kind is decided here, from the certificate's
+	stored state and its workflow, not in the browser."""
+	doc = _certificate(doctype, name)
+	if withdraws(doc, action):
+		return dict(withdrawal(doctype, name), kind=WITHDRAWAL, action=action)
+	return {"kind": None, "action": action}
+
+
+@frappe.whitelist(methods=["POST"])
+def withdraw(doctype, name, action=None, reason=None):
+	"""Take the release away, with its reason: run the workflow action `action` (the Reject of an Approved
+	certificate, the Cancel of a shared COA AMB) through the framework's own `apply_workflow`, which checks the
+	user's role and the transition as for any workflow action; without `action`, cancel a submitted COA AMB (the
+	framework checks the cancel permission). The reason is given to the rules for this one call
+	(`certificate_rules.withdrawal_reason_given`); they keep it on the certificate and pass it to the lot app.
+
+	Refused here: an empty reason, and an action that takes no release away (it needs no reason and is run by the
+	workflow's own endpoint)."""
+	doc = _certificate(doctype, name)
+	if not rules.clean_reason(reason):
+		frappe.throw(
+			_("A reason is required to take the release of {0} {1} away.").format(_(doctype), name),
+			title=_("Reason required"),
+		)
+	if not withdraws(doc, action):
+		frappe.throw(
+			_(
+				"{0} {1}: this action takes no release away from a lot, so it is not run here. Use the workflow's action."
+			).format(_(doctype), name),
+			title=_("Not a withdrawal"),
+		)
+	with rules.withdrawal_reason_given(doc.doctype, doc.name, reason):
+		if action:
+			from frappe.model.workflow import apply_workflow
+
+			return apply_workflow(doc.as_dict(), action)
+		doc.cancel()
+		return doc

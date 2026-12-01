@@ -25,7 +25,14 @@ import frappe
 
 from amb_w_tds import certificate_rules as rules
 from amb_w_tds.amb_w_tds.doctype.coa_amb import coa_amb as amb
-from amb_w_tds.tests.test_certificate_rules_b1 import cert, row, site, stored
+from amb_w_tds.tests.test_certificate_rules_b1 import (
+	GIVEN_REASON,
+	cert,
+	every_withdrawal_has_a_reason,
+	row,
+	site,
+	stored,
+)
 from amb_w_tds.tests.test_identity_share_freeze_387 import as_sent, run
 
 PKG = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -368,6 +375,7 @@ class TestAllStandingCertificatesArePassed(unittest.TestCase):
 
 		with (
 			mock.patch.object(rules, "_spc", lambda f: calls[f]),
+			every_withdrawal_has_a_reason(),  # TASKS-425 item D
 			mock.patch.object(rules, "standing_certificates", standing_certificates),
 		):
 			rules.write_lot(d)
@@ -386,7 +394,7 @@ class TestAllStandingCertificatesArePassed(unittest.TestCase):
 		for standing in (self.STANDING, []):
 			calls = self.write("withdrawn", standing)
 			calls["certificate_withdrawn"].assert_called_once_with(
-				"COA AMB", "COA-1", "LOT-1", standing=standing
+				"COA AMB", "COA-1", "LOT-1", standing=standing, reason=GIVEN_REASON
 			)
 			calls["certificate_approved"].assert_not_called()
 
@@ -396,10 +404,13 @@ class TestAllStandingCertificatesArePassed(unittest.TestCase):
 		spc = {"certificate_withdrawn": withdrawn, "certificate_approved": mock.Mock()}
 		with (
 			mock.patch.object(rules, "_spc", lambda f: spc[f]),
+			every_withdrawal_has_a_reason(),  # TASKS-425 item D
 			mock.patch.object(rules, "standing_certificates", lambda *a: list(self.STANDING)),
 		):
 			rules.withdraw_on_cancel(d)
-		withdrawn.assert_called_once_with("COA AMB", "COA-1", "LOT-1", standing=self.STANDING)
+		withdrawn.assert_called_once_with(
+			"COA AMB", "COA-1", "LOT-1", standing=self.STANDING, reason=GIVEN_REASON
+		)
 		spc["certificate_approved"].assert_not_called()  # only its signature is read
 
 
@@ -563,6 +574,7 @@ class TestAnOlderSpcIsRefusedReadably(unittest.TestCase):
 		)
 		with (
 			mock.patch.object(rules, "_spc", lambda f: spc[f]),
+			every_withdrawal_has_a_reason(),  # TASKS-425 item D
 			mock.patch.object(rules, "standing_certificates", lambda *a: list(standing)),
 			mock.patch.object(
 				rules.frappe, "throw", lambda msg, *a, **k: (_ for _ in ()).throw(frappe.ValidationError(msg))
@@ -592,6 +604,7 @@ class TestAnOlderSpcIsRefusedReadably(unittest.TestCase):
 		d = types.SimpleNamespace(doctype="COA AMB", name="COA-1", get=lambda k: "LOT-1")
 		with (
 			mock.patch.object(rules, "_spc", lambda f: spc[f]),
+			every_withdrawal_has_a_reason(),  # TASKS-425 item D
 			mock.patch.object(
 				rules, "standing_certificates", lambda *a: list(TestAllStandingCertificatesArePassed.STANDING)
 			),
@@ -614,7 +627,10 @@ class TestAnOlderSpcIsRefusedReadably(unittest.TestCase):
 			self.write(
 				"withdrawn", {"certificate_approved": approved, "certificate_withdrawn": withdrawn}, standing
 			)
-			withdrawn.assert_called_once_with("COA AMB", "COA-1", "LOT-1", standing=list(standing))
+			# TASKS-425 item D: a `certificate_withdrawn` that takes `reason` (this mock) is passed it
+			withdrawn.assert_called_once_with(
+				"COA AMB", "COA-1", "LOT-1", standing=list(standing), reason=GIVEN_REASON
+			)
 
 	def test_the_keyword_check(self):
 		self.assertTrue(rules._takes(self.new_approved, "others"))

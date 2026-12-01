@@ -17,6 +17,7 @@ from amb_w_tds import certificate_rules as rules
 from amb_w_tds.amb_w_tds.api import batch_picker
 from amb_w_tds.amb_w_tds.doctype.coa_amb import coa_amb as amb
 from amb_w_tds.amb_w_tds.doctype.coa_amb2 import coa_amb2 as amb2
+from amb_w_tds.tests.test_certificate_rules_b1 import GIVEN_REASON, every_withdrawal_has_a_reason
 
 CLASSES = {"COA AMB": amb.COAAMB, "COA AMB2": amb2.COAAMB2}
 BOTH = ("COA AMB", "COA AMB2")
@@ -106,7 +107,13 @@ def cert(
 
 
 @contextmanager
-def site(standing=(), installed=("frappe", "amb_w_tds", "amb_w_spc"), spc=None, batches=("B-1",)):
+def site(
+	standing=(),
+	installed=("frappe", "amb_w_tds", "amb_w_spc"),
+	spc=None,
+	batches=("B-1",),
+	given_reason=True,
+):
 	"""The session, the other certificates of the lot, and amb_w_spc's two functions as `frappe.get_attr` finds them.
 	The lot has one stock Batch (TASKS-390, decision 335: without one an approval is refused); none is rejected."""
 	spc = (
@@ -153,6 +160,10 @@ def site(standing=(), installed=("frappe", "amb_w_tds", "amb_w_spc"), spc=None, 
 	)
 	with ExitStack() as stack:
 		stack.enter_context(mock.patch.object(rules, "frappe", fake))
+		if given_reason:
+			# TASKS-425 item D: these tests pin other things than the reason; `test_withdrawal_reason_425` asks
+			# for the site without it
+			stack.enter_context(every_withdrawal_has_a_reason())
 		stack.enter_context(mock.patch.object(rules, "nowdate", lambda: "2026-11-26"))
 		stack.enter_context(mock.patch.object(frappe, "throw", _throw))
 		for module in (rules, amb, amb2):
@@ -239,7 +250,9 @@ class TestRejectAndCancelWithdraw(unittest.TestCase):
 	def test_reject_to_draft_calls_withdraw_on_each_type(self):
 		for doctype in BOTH:
 			fake = save(cert(doctype, "Draft", "Approved"))
-			fake.withdrawn.assert_called_once_with(doctype, "COA-1", "LOTE-1", standing=[])
+			fake.withdrawn.assert_called_once_with(
+				doctype, "COA-1", "LOTE-1", standing=[], reason=GIVEN_REASON
+			)
 			fake.approved.assert_not_called()
 
 	def test_the_withdrawal_speaks_of_the_lot_the_certificate_was_approved_for(self):
@@ -276,16 +289,20 @@ class TestRejectAndCancelWithdraw(unittest.TestCase):
 		self.assertEqual(
 			fake.withdrawn.call_args.kwargs,
 			{
+				"reason": GIVEN_REASON,
 				"standing": [
 					{"doctype": "COA AMB", "name": "COA-9", "result": "Pass"},
 					{"doctype": "COA AMB2", "name": "COA2-9", "result": "Fail"},
-				]
+				],
 			},
 		)
 		fake = save(cert("COA AMB", "Draft", "Approved"), standing=others[:1])
 		self.assertEqual(
-			fake.withdrawn.call_args.kwargs,
-			{"standing": [{"doctype": "COA AMB2", "name": "COA2-9", "result": "Fail"}]},
+			fake.withdrawn.call_args.kwargs,  # TASKS-425 item D: the reason goes with it
+			{
+				"reason": GIVEN_REASON,
+				"standing": [{"doctype": "COA AMB2", "name": "COA2-9", "result": "Fail"}],
+			},
 		)
 		# the single one of before is still the one approved last
 		with site(standing=others):
@@ -322,7 +339,7 @@ class TestRejectAndCancelWithdraw(unittest.TestCase):
 			),  # no mapping
 		]
 		fake = save(cert("COA AMB", "Draft", "Approved"), standing=not_standing)
-		self.assertEqual(fake.withdrawn.call_args.kwargs, {"standing": []})
+		self.assertEqual(fake.withdrawn.call_args.kwargs, {"standing": [], "reason": GIVEN_REASON})
 		# a certificate of the OTHER type with the same name is another certificate
 		twin = [dict(base, doctype="COA AMB2", name="COA-1", state="Approved", docstatus=0)]
 		fake = save(cert("COA AMB", "Draft", "Approved"), standing=twin)
@@ -352,13 +369,18 @@ class TestRejectAndCancelWithdraw(unittest.TestCase):
 				with self.subTest(state=state, what=what):
 					other = [dict(base, state=state, docstatus=docstatus, **who)]
 					fake = save(cert("COA AMB2", "Draft", "Approved"), standing=other)
-					self.assertEqual(fake.withdrawn.call_args.kwargs, {"standing": []})
+					self.assertEqual(
+						fake.withdrawn.call_args.kwargs, {"standing": [], "reason": GIVEN_REASON}
+					)
 			with self.subTest(state=state, what="two people"):
 				other = [dict(base, state=state, docstatus=docstatus, **TWO_PEOPLE)]
 				fake = save(cert("COA AMB2", "Draft", "Approved"), standing=other)
 				self.assertEqual(
-					fake.withdrawn.call_args.kwargs,
-					{"standing": [{"doctype": "COA AMB", "name": "COA-9", "result": "Pass"}]},
+					fake.withdrawn.call_args.kwargs,  # TASKS-425 item D: the reason goes with it
+					{
+						"reason": GIVEN_REASON,
+						"standing": [{"doctype": "COA AMB", "name": "COA-9", "result": "Pass"}],
+					},
 				)
 		# an unapproved one does not hide an older one that stands
 		others = [
@@ -414,7 +436,7 @@ class TestRejectAndCancelWithdraw(unittest.TestCase):
 
 	def test_the_cancel_of_a_shared_coa_amb_calls_withdraw(self):
 		d, fake = self.cancel()
-		fake.withdrawn.assert_called_once_with("COA AMB", "COA-1", "LOTE-1", standing=[])
+		fake.withdrawn.assert_called_once_with("COA AMB", "COA-1", "LOTE-1", standing=[], reason=GIVEN_REASON)
 		# TASKS-425 item G.4 (decision 448): the cancel no longer runs the step that wrote an Error Log
 		d.revert_product_quality_status.assert_not_called()
 		standing = [
@@ -432,8 +454,11 @@ class TestRejectAndCancelWithdraw(unittest.TestCase):
 		]
 		_d, fake = self.cancel(standing=standing)
 		self.assertEqual(
-			fake.withdrawn.call_args.kwargs,
-			{"standing": [{"doctype": "COA AMB2", "name": "COA2-9", "result": "Partial"}]},
+			fake.withdrawn.call_args.kwargs,  # TASKS-425 item D: the reason goes with it
+			{
+				"reason": GIVEN_REASON,
+				"standing": [{"doctype": "COA AMB2", "name": "COA2-9", "result": "Partial"}],
+			},
 		)
 
 	def test_a_cancel_without_a_lot_calls_nothing(self):

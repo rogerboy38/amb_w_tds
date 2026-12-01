@@ -44,6 +44,7 @@ import frappe
 from amb_w_tds import certificate_rules as rules
 from amb_w_tds.amb_w_tds.doctype.coa_amb import coa_amb as amb
 from amb_w_tds.amb_w_tds.doctype.coa_amb2 import coa_amb2 as amb2
+from amb_w_tds.tests.test_certificate_rules_b1 import every_withdrawal_has_a_reason
 
 try:
 	from amb_w_spc.sfc_manufacturing import lot_quality as lq
@@ -247,6 +248,7 @@ class Site:
 		self.tds, self.spc = tds, spc
 		with ExitStack() as stack:
 			stack.enter_context(mock.patch.object(rules, "frappe", tds))
+			stack.enter_context(every_withdrawal_has_a_reason())  # TASKS-425 item D
 			stack.enter_context(mock.patch.object(rules, "nowdate", lambda: TODAY))
 			stack.enter_context(mock.patch.object(frappe, "throw", _throw))
 			for module in (rules, amb, amb2, lq):

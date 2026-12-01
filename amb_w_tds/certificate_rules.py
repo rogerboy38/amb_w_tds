@@ -18,8 +18,10 @@ One place for what both controllers do the same way on the server:
 The Approved lock itself (TASKS-335 / 361 / 365) lives in `coa_amb2.py` and reads `STATE_FIELD` from here.
 """
 
+import contextvars
 import datetime
 import inspect
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import frappe
@@ -1438,6 +1440,107 @@ def note_lot_move(doc):
 		doc._lot_move = ("withdrawn", _before(doc).get("batch_reference"))
 
 
+# TASKS-425 item D (decisions 442 and 446): a release is taken away from a lot only with a reason.
+#
+# WHICH saves take a release away: the save that takes an Approved certificate to another state at docstatus 0
+# (`leaves_approved`: the workflow's Reject of both certificates, and any plain save that sends another state), and
+# the cancel of a COA AMB (`withdraw_on_cancel`: the workflow's Cancel from Certificate Shared, and a plain cancel).
+#
+# HOW the reason reaches the server: it is no field of the certificate. The save that leaves Approved may change
+# nothing but the state (decision 332), a cancel carries no document from the caller, and the workflow's own
+# endpoint reloads the certificate from the database and takes nothing else. The reason is given for ONE certificate
+# for the length of ONE call, by `withdrawal_reason_given` (used by the whitelisted
+# `amb_w_tds.api.release_preview.withdraw`, which the two forms call, and by any server code that withdraws). It is
+# held in a context variable of this module, which lives only inside that block, in the thread that runs it: no
+# request parameter, no document field and no site-wide setting can stand in for it. Every other way to the same
+# save carries none and is refused: the workflow's endpoint called directly, a plain save, a plain cancel, a bulk
+# action.
+#
+# WHERE it is kept: on the certificate as an Info Comment in its timeline (who, when, the action's effect and the
+# reason), written in the same transaction; and in the history row of each lot record the withdrawal writes, by
+# the lot app (`certificate_withdrawn(..., reason=...)`).
+_WITHDRAWAL_REASONS = contextvars.ContextVar("certificate_withdrawal_reasons", default=None)
+# One line, at most this long: it is written into a history row of each lot record that changes.
+WITHDRAWAL_REASON_MAX = 500
+WITHDRAW_ENDPOINT = "amb_w_tds.api.release_preview.withdraw"
+REASON_NOT_IN_LOT_HISTORY = "the reason is kept on the certificate; it was not written into the lot's history: the lot app on this site is older than this version and does not take it"
+
+
+def clean_reason(reason):
+	"""A reason as it is kept: one line, the white space inside it collapsed, none around it. Empty when there is none."""
+	return " ".join(cstr(reason).split())
+
+
+@contextmanager
+def withdrawal_reason_given(doctype, name, reason):
+	"""For the length of the block, the withdrawal of certificate `name` has this reason (see above). The reason is
+	taken away again when the block ends, whatever happened in it."""
+	given = dict(_WITHDRAWAL_REASONS.get() or {})
+	given[(doctype, name)] = clean_reason(reason)
+	token = _WITHDRAWAL_REASONS.set(given)
+	try:
+		yield
+	finally:
+		_WITHDRAWAL_REASONS.reset(token)
+
+
+def withdrawal_reason(doc):
+	"""The reason given for the withdrawal of this certificate in this call, cleaned; "" when none was given."""
+	return clean_reason((_WITHDRAWAL_REASONS.get() or {}).get((doc.doctype, doc.name)))
+
+
+def refuse_withdrawal_without_reason(doc, lot):
+	"""Decision 446: the save (or cancel) that takes a release away is refused without a reason, for every role and
+	on every path; also when the certificate names no lot (`lot` empty: no lot record changes, and the message says
+	so). A reason longer than `WITHDRAWAL_REASON_MAX` is refused too, rather than cut. -> the reason."""
+	reason = withdrawal_reason(doc)
+	if not reason:
+		effect = (
+			_("it takes the release away from lot record {0}").format(lot)
+			if lot
+			else _(
+				"it withdraws the approval of a certificate that names no lot record (no lot record changes)"
+			)
+		)
+		frappe.throw(
+			_(
+				"{0} {1}: this action needs a reason, and none was given: {2}. Nothing was changed. Use the action on the certificate's form, which asks for the reason; from code or the API call {3} with a reason."
+			).format(_(doc.doctype), doc.name or "", effect, WITHDRAW_ENDPOINT),
+			title=_("Reason required"),
+		)
+	if len(reason) > WITHDRAWAL_REASON_MAX:
+		frappe.throw(
+			_(
+				"{0} {1}: the reason has {2} characters; at most {3} fit. Nothing was changed. Shorten the reason."
+			).format(_(doc.doctype), doc.name or "", len(reason), WITHDRAWAL_REASON_MAX),
+			title=_("Reason too long"),
+		)
+	return reason
+
+
+def refuse_leaving_approved_without_reason(doc):
+	"""`before_validate` of both certificates (it runs for every save, also when `validate` is skipped): the save
+	that takes an Approved certificate back needs a reason. The lot is the one the certificate named when it was
+	approved (the stored one), as in `note_lot_move`."""
+	if leaves_approved(doc):
+		refuse_withdrawal_without_reason(doc, _before(doc).get("batch_reference"))
+
+
+def keep_withdrawal_reason(doc, reason, lot):
+	"""The reason, kept on the certificate: an Info Comment in its timeline, in the transaction of the withdrawal."""
+	effect = (
+		_("the release was taken away from lot record {0}").format(lot)
+		if lot
+		else _("the approval was withdrawn; the certificate names no lot record, so no lot record changed")
+	)
+	doc.add_comment(
+		"Info",
+		_("{0} {1}: {2}. Reason: {3}").format(
+			_(doc.doctype), doc.name, effect, frappe.utils.escape_html(reason)
+		),
+	)
+
+
 def _find_spc(function):
 	"""The lookup of `_spc`, without refusing: -> (the function, None, None) when the installed amb_w_spc provides
 	it, else (None, the message that says why, `absent`). `absent` is True when the app is not installed, when its
@@ -1562,9 +1665,17 @@ def write_lot(doc):
 	and the certificate's own write is rolled back with it; the user sees why."""
 	move = getattr(doc, "_lot_move", None)
 	doc._lot_move = None
-	if not move or not move[1]:
+	if not move:
 		return
 	kind, lot = move
+	reason = None
+	if kind == "withdrawn":
+		# TASKS-425 item D (decision 446): no withdrawal without a reason, with or without a lot. Judged again here
+		# (it was judged in `before_validate`), so that nothing is written to a lot on a path that skipped that.
+		reason = refuse_withdrawal_without_reason(doc, lot)
+		keep_withdrawal_reason(doc, reason, lot)
+	if not lot:
+		return
 	# TASKS-390 (decision 338): every other certificate that stands for the record is passed, so that amb_w_spc gives
 	# the record the worst of them (Failed over Hold over Passed).
 	others = standing_certificates(lot, doc.doctype, doc.name)
@@ -1573,29 +1684,52 @@ def write_lot(doc):
 		_refuse_old_spc(approved, "others")
 		approved(doc.doctype, doc.name, lot, doc.get("overall_result"), others=others)
 	else:
-		_withdraw(doc.doctype, doc.name, lot, others)
+		_withdraw(doc.doctype, doc.name, lot, others, reason=reason)
 
 
-def _withdraw(doctype, name, lot, standing):
+def _withdraw(doctype, name, lot, standing, reason=None):
 	"""The withdrawal's call of amb_w_spc, with `standing` a LIST. A signature cannot show that a list is understood
 	(an amb_w_spc older than TASKS-390 has the same `standing=None` and reads it as one dict), so list support is
 	detected by the change that brought it: the same amb_w_spc version gave `certificate_approved` its `others`
 	keyword. A non-empty list is passed only to an amb_w_spc whose `certificate_approved` takes `others`; else the
-	withdrawal is refused with the readable message. An empty list reads as "none" on either version: not checked."""
+	withdrawal is refused with the readable message. An empty list reads as "none" on either version: not checked.
+
+	TASKS-425 item D (decision 446): `reason` is passed on as `reason=`, and the lot app writes it into the history
+	row of each lot record the withdrawal writes. A lot app from before TASKS-425 takes no `reason`: the withdrawal
+	is then carried out WITHOUT it (an older lot app must not stop a certificate), the reason stays on the certificate
+	(`keep_withdrawal_reason`), and the user is told that the lot's history does not carry it."""
 	withdrawn = _spc("certificate_withdrawn")
 	_refuse_old_spc(withdrawn, "standing")
 	if standing:
 		_refuse_old_spc(_spc("certificate_approved"), "others")
-	withdrawn(doctype, name, lot, standing=standing)
+	if not reason:
+		withdrawn(doctype, name, lot, standing=standing)
+	elif _takes(withdrawn, "reason"):
+		withdrawn(doctype, name, lot, standing=standing, reason=reason)
+	else:
+		withdrawn(doctype, name, lot, standing=standing)
+		frappe.msgprint(
+			_("{0} {1}: {2} ({3}.certificate_withdrawn).").format(
+				_(doctype), name, _(REASON_NOT_IN_LOT_HISTORY), SPC_LOT_QUALITY
+			),
+			indicator="orange",
+			alert=True,
+		)
 
 
 def withdraw_on_cancel(doc):
 	"""TASKS-384 B3, `on_cancel` of COA AMB: a shared certificate that is cancelled no longer stands for its lot.
-	amb_w_spc resets only what this certificate wrote. No try/except, as in `write_lot`."""
+	amb_w_spc resets only what this certificate wrote. No try/except, as in `write_lot`.
+
+	TASKS-425 item D (decision 446): the cancel needs a reason, with or without a lot (judged in `before_cancel`
+	too; again here, because `before_cancel` is skipped when the caller skips validation). The reason is kept on the
+	certificate and passed to the lot app."""
 	lot = doc.get("batch_reference")
+	reason = refuse_withdrawal_without_reason(doc, lot)
+	keep_withdrawal_reason(doc, reason, lot)
 	if not lot:
 		return
-	_withdraw(doc.doctype, doc.name, lot, standing_certificates(lot, doc.doctype, doc.name))
+	_withdraw(doc.doctype, doc.name, lot, standing_certificates(lot, doc.doctype, doc.name), reason=reason)
 
 
 SHARE_SUMMARY_ABSENT = (
@@ -1662,3 +1796,4 @@ def before_validate(doc):
 	refuse_identity_change_in_review(doc)
 	refuse_changes_at_share(doc)
 	refuse_changes_leaving_approved(doc)  # TASKS-388 (decision 332)
+	refuse_leaving_approved_without_reason(doc)  # TASKS-425 item D (decision 446)

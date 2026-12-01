@@ -137,6 +137,13 @@ class COAAMB(ApprovedLock, Document):
         # `last_coa_date` column). The methods stay below; they return with decision 299's task (the Lot Release
         # Record and the Item's last-certificate fields).
 
+    def before_cancel(self):
+        """TASKS-425 item D (decision 446): the cancel of a COA AMB takes its release away from the lot, so it needs
+        a reason; refused here, before anything is written, on every path that cancels (the workflow's Cancel, the
+        form, `frappe.client.cancel`). `on_cancel` judges again (`withdraw_on_cancel`): the framework skips
+        `before_cancel` when the caller skips validation."""
+        certificate_rules.refuse_withdrawal_without_reason(self, self.get("batch_reference"))
+
     def on_cancel(self):
         """On cancel actions"""
         # TASKS-384 B3: no "COA Cancelled" is written to the lot any more (it is not a lot status); the release is
