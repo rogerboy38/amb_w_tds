@@ -1,5 +1,16 @@
 # Changelog
 
+## 13.12.32 — 2026-11
+
+**Code only; no DocType change, no patch, no fixture, no migrate.** A backend restart (web + workers) and `bench --site <site> clear-cache`. On top of the grade rows of 13.12.30; on its own commit, so it can be held back: 13.12.31 can be installed without it.
+
+### Item G.1: the grade mark is checked by the server (TASKS-425, decision 448)
+- **At Review (the save that takes a certificate into Validated) and at the final approval**, on COA AMB and COA AMB2 (`certificate_rules.refuse_grade_marks_that_differ`): a Numeric row marked as a grade row is refused, with the rows named; and each row's grade mark must equal the mark of the same row in the certificate's specification, else the save is refused with the rows named and what differs. Other saves are not judged, so a Draft can be saved while it is corrected.
+- **The same row:** the certificate row's `parameter_name` is the specification row's `specification` (its parameter), as the forms copy it. A name that stands more than once is matched in its order. Title rows are no tests. A certificate row that the specification does not have: marked as a grade row it is refused, unmarked it is not judged. A row of the specification that the certificate does not carry is not judged by this rule.
+- **A certificate stored before this version** with a mark that differs is refused at its next Review or final approval; "Load TDS Parameters" on the form brings the marks back (it clears entered results).
+- **Server paths that build certificate rows from a specification:** none runs. The one block that would (`sync_from_tds` of both certificates, which reads an attribute no specification has) now copies the mark, for the day it is revived. `duplicate_coa` copies from a certificate and keeps the mark (13.12.30).
+- Tests: `tests/test_grade_mark_check_425.py`.
+
 ## 13.12.31 — 2026-11
 
 **Code only; no DocType change, no patch, no fixture, no migrate.** A backend restart (web + workers), `bench --site <site> clear-cache`, and the assets (the two certificate form scripts changed). Second round after the TEST rehearsal (TASKS-425); each item is one commit and can be held back, except that item E needs item D. Items D and E go with amb_w_spc of the same task (its `preview_withdrawal`, `preview_approval` and the `reason` of `certificate_withdrawn`); with an older amb_w_spc they still work, as said below.

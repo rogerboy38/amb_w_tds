@@ -564,6 +564,10 @@ class COAAMB(ApprovedLock, Document):
                         'custom_uom': spec.get('custom_uom'),
                         'custom_reconstituted_to_05_total_solids_solution':
                             spec.get('custom_reconstituted_to_05_total_solids_solution') or 0,
+                        # TASKS-425 item G.1: a server path that builds rows from a specification copies the grade
+                        # mark, as the forms do. This is the only such path, and it does not run (see the note
+                        # above): the mark is here for the day the block is revived.
+                        'is_grade': 1 if spec.get('custom_is_grade_row') else 0,
                     })
 
             # Task #46 (2026-05-27) — Clone preservative system + composition from TDS.

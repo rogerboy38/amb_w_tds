@@ -108,6 +108,16 @@ class TestTheThreeGrades(unittest.TestCase):
 			self.assertEqual(rules.held_rows(d), [])
 
 
+# TASKS-425 item G.1: the specification of the certificates below marks "seal" and "label" as grade rows; at Review
+# and at the final approval each certificate row's mark must be the specification's (`test_grade_mark_check_425`).
+SPEC = [
+	frappe._dict(specification="ph", custom_is_grade_row=0),
+	frappe._dict(specification="seal", custom_is_grade_row=1),
+	frappe._dict(specification="label", custom_is_grade_row=1),
+	frappe._dict(specification="pallet", custom_is_grade_row=1),
+]
+
+
 class TestAHeldRow(unittest.TestCase):
 	def test_the_overall_result_and_the_percentages_with_a_held_row(self):
 		"""Nothing failed and a row is Held: Partial / Under Review. The Held row counts as tested, not as passed."""
@@ -137,17 +147,26 @@ class TestAHeldRow(unittest.TestCase):
 					row("ph", "5"),
 					grade_row("seal", "Held"),
 					grade_row("label", "Accepted"),
-					grade_row(None, "Held"),
+					grade_row("pallet", "Held"),
 				]
-				rows[3].idx = 4
 				before = in_review(doctype, coa_quality_test_parameter=rows)
 				d = as_sent(doctype, before, state="Approved")
-				refusal = run(d, user=APPROVER)
+				refusal = run(d, user=APPROVER, spec_rows=SPEC)
 				self.assertEqual(
 					refusal,
-					f"{doctype} COA-1 cannot be approved: {HELD_REFUSAL}seal, row 4. A row that is Held is neither "
+					f"{doctype} COA-1 cannot be approved: {HELD_REFUSAL}seal, pallet. A row that is Held is neither "
 					"accepted nor rejected, so the lot stays Pending. Grade them Accepted or Rejected, then approve.",
 				)
+				# a Held row without a parameter is named by its place. TASKS-425 item G.1: such a row no longer
+				# reaches the approval (a grade row that the specification does not have is refused at Review and
+				# here, before this message), so the naming is read from the rule itself.
+				nameless = grade_row(None, "Held")
+				nameless.idx = 4
+				with site():
+					self.assertEqual(
+						rules.held_rows(frappe._dict(coa_quality_test_parameter=[rows[1], nameless])),
+						["seal", "row 4"],
+					)
 				# nothing was decided for the lot, and nobody is recorded as approver
 				self.assertIsNone(getattr(d, "_lot_move", None))
 				self.assertEqual((d.approved_by, d.approval_date), (None, None))
@@ -158,7 +177,8 @@ class TestAHeldRow(unittest.TestCase):
 				doctype, coa_quality_test_parameter=[row("ph", "50"), grade_row("seal", "Held")]
 			)
 			self.assertIn(
-				HELD_REFUSAL + "seal", run(as_sent(doctype, before, state="Approved"), user=APPROVER) or ""
+				HELD_REFUSAL + "seal",
+				run(as_sent(doctype, before, state="Approved"), user=APPROVER, spec_rows=SPEC) or "",
 			)
 
 	def test_without_the_held_row_the_same_certificate_is_approved_and_releases_its_lot(self):
@@ -168,7 +188,7 @@ class TestAHeldRow(unittest.TestCase):
 					rows = [row("ph", "5"), grade_row("seal", grades[0]), grade_row("label", grades[1])]
 					before = in_review(doctype, coa_quality_test_parameter=rows)
 					d = as_sent(doctype, before, state="Approved")
-					self.assertIsNone(run(d, user=APPROVER))
+					self.assertIsNone(run(d, user=APPROVER, spec_rows=SPEC))
 					self.assertEqual((d.overall_result, d._lot_move), (result, ("approved", "LOT-1")))
 
 	def test_review_and_approve_quality_stay_allowed(self):
@@ -181,7 +201,7 @@ class TestAHeldRow(unittest.TestCase):
 					)
 					before[rules.STATE_FIELD[doctype]] = state
 					d = as_sent(doctype, before, state=to)
-					self.assertIsNone(run(d, user=FILLER))
+					self.assertIsNone(run(d, user=FILLER, spec_rows=SPEC))
 					self.assertEqual(d.coa_quality_test_parameter[1].status, "Held")
 
 	def test_a_change_of_the_grade_makes_its_changer_the_filler(self):

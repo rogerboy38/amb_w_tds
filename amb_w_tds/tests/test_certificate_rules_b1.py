@@ -166,13 +166,18 @@ def site(
 	ncs=(),
 	below=None,
 	parent_field=True,
+	spec_rows=(),
 ):
 	"""What the rules read outside the document: the session user, and the lot's Batches, inspections and NCs.
-	`below` maps a lot record to the records whose parent it is (TASKS-387)."""
+	`below` maps a lot record to the records whose parent it is (TASKS-387). `spec_rows` are the rows of the
+	certificate's specification (TASKS-425 item G.1: read at Review and at the final approval; none by default, so a
+	certificate without grade rows is judged as before)."""
 	asked = []
 	below = below or {}
 
 	def get_all(doctype, filters=None, pluck=None, **kw):
+		if doctype == rules.SPECIFICATION_ROW_DOCTYPE:
+			return list(spec_rows)
 		asked.append((doctype, filters))
 		if doctype == "Batch AMB":
 			return [name for parent in filters["parent_batch_amb"][1] for name in below.get(parent, ())]

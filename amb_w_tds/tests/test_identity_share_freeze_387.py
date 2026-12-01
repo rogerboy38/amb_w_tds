@@ -44,14 +44,20 @@ def _workflows():
 
 
 @contextmanager
-def site387(user=APPROVER, tds_product=None, below=None, batches_of=None, rejected=(), lots=None):
+def site387(
+	user=APPROVER, tds_product=None, below=None, batches_of=None, rejected=(), lots=None, spec_rows=()
+):
 	"""The B1 stand-in site, plus: the active workflow of each certificate (from the fixture), the product of a
 	specification, the records below a lot (`below`), the Batches of each lot record (`batches_of`) and the lot
 	records themselves (`lots`: name -> Work Order). Without `batches_of`, the lot has one stock Batch (TASKS-390,
 	decision 335: an approval of a certificate whose lot has none is refused)."""
 	workflows = _workflows()
 	with site(
-		user=user, below=below, rejected=rejected, batches=("B-1",) if batches_of is None else ()
+		user=user,
+		below=below,
+		rejected=rejected,
+		batches=("B-1",) if batches_of is None else (),
+		spec_rows=spec_rows,  # TASKS-425 item G.1: the rows of the certificate's specification
 	) as fake:
 		plain_get_value = fake.db.get_value
 
@@ -391,7 +397,9 @@ class TestCustomersListIsFilling(unittest.TestCase):
 				if doctype == "Customer Item":
 					return frappe._dict(stored_row) if stored_row else None
 				if doctype == "COA AMB" and fields == ["filled_by", rules.FILLERS_FIELD]:
-					return frappe._dict()  # TASKS-390: no filler and no one on the stored list before this row
+					return (
+						frappe._dict()
+					)  # TASKS-390: no filler and no one on the stored list before this row
 				if doctype == "COA AMB":
 					return frappe._dict(workflow_state_1=parent_state, docstatus=0)
 				return None

@@ -1107,6 +1107,123 @@ def refuse_limits_on_grade_rows(doc, method=None):
 			)
 
 
+# TASKS-425 item G.1 (decision 448): the grade mark of a certificate row is the specification's, checked on the
+# server at Review (the save that takes the certificate into Validated) and at the final approval.
+VALIDATED = "Validated"
+SPECIFICATION_ROW_DOCTYPE = "Item Quality Inspection Parameter"
+# How a certificate row finds its row of the specification: the certificate row's `parameter_name` is the
+# specification row's `specification` (its parameter), as the forms copy it when the parameters are loaded.
+CERTIFICATE_ROW_KEY = "parameter_name"
+SPECIFICATION_ROW_KEY = "specification"
+
+
+def specification_rows(specification):
+	"""The rows of a specification, in their order, read from the database (every column the site has)."""
+	if not specification:
+		return []
+	return frappe.get_all(
+		SPECIFICATION_ROW_DOCTYPE,
+		filters={
+			"parent": specification,
+			"parenttype": SPECIFICATION_DOCTYPE,
+			"parentfield": SPECIFICATION_ROWS,
+		},
+		fields=["*"],
+		order_by="idx asc",
+	)
+
+
+def _row_label(row, place):
+	return cstr(row.get(CERTIFICATE_ROW_KEY)).strip() or _("row {0}").format(row.get("idx") or place)
+
+
+def enters_review_or_approval(doc):
+	"""This save is the Review (the certificate goes into Validated from another state, or is made in it) or the
+	final approval (`becomes_approved`)."""
+	if becomes_approved(doc):
+		return True
+	if cint(doc.docstatus) != 0 or state_of(doc) != VALIDATED:
+		return False
+	before = _before(doc)
+	return not before or before.get(STATE_FIELD[doc.doctype]) != VALIDATED
+
+
+def grade_mark_differences(doc):
+	"""-> (numeric, differing): the certificate's test rows (title rows are no tests) that are marked as grade rows
+	and are Numeric; and the rows whose grade mark is not the mark of the same row of the certificate's
+	specification, each as (label, what differs).
+
+	The same row: the certificate row's `parameter_name` equals the specification row's `specification` (its
+	parameter; title rows of the specification are not counted). When a parameter stands more than once, the first
+	certificate row of that name goes with the first such row of the specification, the second with the second.
+	A certificate row with no row of that name in the specification (typed by hand, or more of a name than the
+	specification has) has no mark to equal: marked as a grade row it differs; unmarked it is not judged. A row of
+	the specification that the certificate does not carry is not judged here."""
+	marks = {}
+	for row in specification_rows(doc.get("linked_tds")):
+		if cint(row.get("custom_is_title_row")) or cint(row.get("is_title")):
+			continue
+		key = cstr(row.get(SPECIFICATION_ROW_KEY)).strip()
+		if key:
+			marks.setdefault(key, []).append(cint(row.get(SPECIFICATION_GRADE_ROW_FIELD)))
+	numeric, differing, met = [], [], {}
+	for place, row in enumerate(doc.get(RESULT_TABLE) or [], 1):
+		if _is_header_row(row):
+			continue
+		marked = is_grade_row(row)
+		label = _row_label(row, place)
+		if marked and cint(row.get("numeric")):
+			numeric.append(label)
+		key = cstr(row.get(CERTIFICATE_ROW_KEY)).strip()
+		nth = met.get(key, 0)
+		met[key] = nth + 1
+		of_specification = marks.get(key, [])[nth : nth + 1] if key else []
+		if not of_specification:
+			if marked:
+				differing.append((label, _("a grade row here; the specification has no such row")))
+		elif bool(of_specification[0]) != marked:
+			differing.append(
+				(
+					label,
+					_("a grade row here, not in the specification")
+					if marked
+					else _("a grade row in the specification, not here"),
+				)
+			)
+	return numeric, differing
+
+
+def refuse_grade_marks_that_differ(doc):
+	"""TASKS-425 item G.1 (decision 448), both certificates, at Review and at the final approval
+	(`enters_review_or_approval`): refused, with the rows named, when a Numeric row is marked as a grade row, and
+	when a row's grade mark is not the mark of the same row in the certificate's specification
+	(`grade_mark_differences`). The mark is copied by the form when the parameters are loaded; a mark changed on a
+	row afterwards (it decides whether the row is judged by its grade or by its result) does not pass. Other saves
+	are not judged: a Draft can be saved while it is being corrected."""
+	if not enters_review_or_approval(doc):
+		return
+	numeric, differing = grade_mark_differences(doc)
+	if numeric:
+		frappe.throw(
+			_(
+				"{0} {1}: these rows are marked as grade rows and are Numeric: {2}. A grade row is judged by its grade only, a Numeric row by its result. Nothing was saved. Load the parameters from the specification again, or correct these rows."
+			).format(_(doc.doctype), doc.name or "", ", ".join(numeric)),
+			title=_("Grade row"),
+		)
+	if differing:
+		frappe.throw(
+			_(
+				"{0} {1}: the grade mark of these rows is not the one of specification {2}: {3}. Nothing was saved. Load the parameters from the specification again, or correct the specification."
+			).format(
+				_(doc.doctype),
+				doc.name or "",
+				doc.get("linked_tds") or _("(none linked)"),
+				"; ".join(_("{0} ({1})").format(label, what) for label, what in differing),
+			),
+			title=_("Grade row"),
+		)
+
+
 def _refuse(doc, reason):
 	frappe.throw(
 		_("{0} {1} cannot be approved: {2}").format(_(doc.doctype), doc.name or "", reason),
@@ -1780,6 +1897,8 @@ def apply(doc):
 	set_signed_by(doc)
 	# TASKS-388 (decision 331): after `set_signed_by`, so the clear wins over a signature drawn in the same save.
 	clear_signature_on_filling(doc, filling)
+	# TASKS-425 item G.1 (decision 448): at Review and at the final approval, before the approval's own checks
+	refuse_grade_marks_that_differ(doc)
 	set_approval(doc)
 	note_lot_move(doc)
 
