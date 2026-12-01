@@ -4,7 +4,10 @@ At Review (the save that takes a certificate into Validated) and at the final ap
 - a Numeric row marked as a grade row is refused, with the rows named;
 - each row's grade mark must equal the mark of the same row in the certificate's specification. The same row: the
   certificate row's `parameter_name` is the specification row's `specification` (its parameter); a name that
-  stands more than once is matched in its order; title rows are no tests.
+  stands more than once is matched in its order; title rows are no tests;
+- (review of the item) every grade row of the specification must be on the certificate, marked: a grade row
+  renamed, left without a name, deleted or turned into a title row is refused with the row named. A row of the
+  specification that is NOT a grade row may be omitted, as before.
 Other saves are not judged. Also: the one server path that would build certificate rows from a specification (the
 block of `sync_from_tds` that does not run today) copies the mark."""
 
@@ -209,8 +212,13 @@ class TestHowRowsAreMatched(unittest.TestCase):
 			move("COA AMB2", [*as_loaded(), nameless], REVIEW),
 		)
 
-	def test_a_row_of_the_specification_the_certificate_does_not_carry_is_not_judged_here(self):
-		self.assertIsNone(move("COA AMB2", [row("ph", "5"), grade_row("seal", "Accepted")], REVIEW))
+	def test_a_numeric_row_of_the_specification_the_certificate_does_not_carry_is_not_judged(self):
+		"""Certificates may omit a row of the specification that is not a grade row."""
+		for doctype in BOTH:
+			for moment in BOTH_MOMENTS:
+				with self.subTest(doctype=doctype, to=moment[1]):
+					rows = [grade_row("seal", "Accepted"), grade_row("label", "Accepted")]
+					self.assertIsNone(move(doctype, rows, moment))
 
 	def test_spaces_around_a_name_do_not_matter(self):
 		spaced = [spec(" seal ", 1), spec("ph")]
@@ -221,6 +229,92 @@ class TestHowRowsAreMatched(unittest.TestCase):
 		refusal = move("COA AMB2", [grade_row("seal", "Accepted")], REVIEW, spec_rows=[], linked_tds=None)
 		self.assertIn("is not the one of specification (none linked): seal", refusal or "")
 		self.assertIsNone(move("COA AMB2", [row("ph", "5")], REVIEW, spec_rows=[], linked_tds=None))
+
+
+MISSING = "a grade row of the specification is not on the certificate: "
+
+
+class TestEveryGradeRowOfTheSpecificationIsOnTheCertificate(unittest.TestCase):
+	"""Review of item G.1: the check could be sidestepped by taking the row out of its reach. Unmarked rows with
+	no row of their name in the specification were not judged, and rows of the specification the certificate
+	did not carry were not judged either."""
+
+	def refusal(self, rows, moment=REVIEW, doctype="COA AMB2", spec_rows=SPEC):
+		return move(doctype, rows, moment, spec_rows) or ""
+
+	def test_a_deleted_grade_row_is_refused_naming_it(self):
+		for doctype in BOTH:
+			for moment in BOTH_MOMENTS:
+				with self.subTest(doctype=doctype, to=moment[1]):
+					rows = [row("ph", "5"), grade_row("seal", "Accepted")]
+					self.assertEqual(
+						move(doctype, rows, moment),
+						f"{doctype} COA-1: the grade mark of these rows is not the one of specification TDS-1: "
+						f"{MISSING}label. Nothing was saved. Load the parameters from the specification again, "
+						"or correct the specification.",
+					)
+
+	def test_a_renamed_grade_row_is_refused_naming_it(self):
+		# renamed and unmarked: it would be judged by a typed result, and its name is in no specification
+		rows = [row("ph", "5"), grade_row("seal", "Accepted"), row("label b", "5")]
+		for moment in BOTH_MOMENTS:
+			refusal = self.refusal(rows, moment)
+			self.assertIn(MISSING + "label.", refusal)
+			self.assertNotIn("label b", refusal)
+		# renamed and still marked: both are told
+		rows = [row("ph", "5"), grade_row("seal", "Accepted"), grade_row("label b", "Accepted")]
+		self.assertIn(
+			f"label b (a grade row here; the specification has no such row); {MISSING}label.",
+			self.refusal(rows),
+		)
+
+	def test_a_grade_row_left_without_a_name_is_refused_naming_it(self):
+		for emptied in (row(None, "5"), row("  ", "5"), grade_row(None, "Accepted")):
+			emptied.idx = 3
+			with self.subTest(marked=rules.is_grade_row(emptied)):
+				refusal = self.refusal([row("ph", "5"), grade_row("seal", "Accepted"), emptied])
+				self.assertIn(MISSING + "label.", refusal)
+
+	def test_a_grade_row_turned_into_a_title_row_is_refused_naming_it(self):
+		for title in (
+			grade_row("label", "Accepted", custom_is_title_row=1),
+			row("label", "", title=1),
+			grade_row("label", "Accepted", value="Specification"),
+		):
+			with self.subTest(title=dict(title)):
+				self.assertTrue(rules._is_header_row(title))
+				for moment in BOTH_MOMENTS:
+					refusal = self.refusal([row("ph", "5"), grade_row("seal", "Accepted"), title], moment)
+					self.assertIn(MISSING + "label.", refusal)
+
+	def test_every_missing_one_is_named_in_the_specifications_order(self):
+		self.assertIn(MISSING + "seal, label.", self.refusal([row("ph", "5")]))
+		self.assertIn(MISSING + "seal, label.", self.refusal([]))
+
+	def test_a_name_that_stands_twice_as_a_grade_row_must_stand_twice_marked(self):
+		twice = [spec("seal", 1), spec("ph"), spec("seal", 1)]
+		both = [grade_row("seal", "Accepted"), row("ph", "5"), grade_row("seal", "Accepted")]
+		self.assertEqual(self.refusal(both, spec_rows=twice), "")
+		self.assertIn(MISSING + "seal.", self.refusal(both[:2], spec_rows=twice))
+		self.assertIn(MISSING + "seal, seal.", self.refusal([row("ph", "5")], spec_rows=twice))
+		# an unmarked row of that name does not stand for the grade row: only marked rows are counted
+		mixed = [spec("seal", 0), spec("seal", 1)]
+		self.assertIn(MISSING + "seal.", self.refusal([row("seal", "5")], spec_rows=mixed))
+		self.assertEqual(self.refusal([row("seal", "5"), grade_row("seal", "Held")], spec_rows=mixed), "")
+
+	def test_a_row_that_is_there_unmarked_is_told_once_not_also_as_missing(self):
+		refusal = self.refusal([row("ph", "5"), row("seal", "5"), grade_row("label", "Accepted")])
+		self.assertIn("seal (a grade row in the specification, not here). Nothing was saved", refusal)
+		self.assertNotIn(MISSING, refusal)
+
+	def test_a_title_row_or_a_nameless_row_of_the_specification_asks_for_nothing(self):
+		titled = [spec("Section", 1, custom_is_title_row=1), spec("", 1), spec("seal", 1), spec("ph")]
+		self.assertEqual(self.refusal([grade_row("seal", "Accepted")], spec_rows=titled), "")
+
+	def test_other_saves_are_not_judged(self):
+		"""A Draft with a grade row missing can be saved while it is corrected."""
+		for state, to in (("Draft", "Draft"), ("Validated", "Pending Supervisor")):
+			self.assertIsNone(move("COA AMB2", [row("ph", "5")], (state, to, FILLER)))
 
 
 class TestWhenItIsJudged(unittest.TestCase):

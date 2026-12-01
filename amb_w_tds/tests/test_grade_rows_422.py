@@ -116,6 +116,9 @@ SPEC = [
 	frappe._dict(specification="label", custom_is_grade_row=1),
 	frappe._dict(specification="pallet", custom_is_grade_row=1),
 ]
+# Review of TASKS-425 item G.1: every grade row of the specification must be on the certificate, so a certificate
+# with fewer rows gets the specification that has just those (ph and seal; ph, seal and label).
+SPEC_TWO, SPEC_THREE = SPEC[:2], SPEC[:3]
 
 
 class TestAHeldRow(unittest.TestCase):
@@ -178,7 +181,7 @@ class TestAHeldRow(unittest.TestCase):
 			)
 			self.assertIn(
 				HELD_REFUSAL + "seal",
-				run(as_sent(doctype, before, state="Approved"), user=APPROVER, spec_rows=SPEC) or "",
+				run(as_sent(doctype, before, state="Approved"), user=APPROVER, spec_rows=SPEC_TWO) or "",
 			)
 
 	def test_without_the_held_row_the_same_certificate_is_approved_and_releases_its_lot(self):
@@ -188,7 +191,7 @@ class TestAHeldRow(unittest.TestCase):
 					rows = [row("ph", "5"), grade_row("seal", grades[0]), grade_row("label", grades[1])]
 					before = in_review(doctype, coa_quality_test_parameter=rows)
 					d = as_sent(doctype, before, state="Approved")
-					self.assertIsNone(run(d, user=APPROVER, spec_rows=SPEC))
+					self.assertIsNone(run(d, user=APPROVER, spec_rows=SPEC_THREE))
 					self.assertEqual((d.overall_result, d._lot_move), (result, ("approved", "LOT-1")))
 
 	def test_review_and_approve_quality_stay_allowed(self):
@@ -201,7 +204,7 @@ class TestAHeldRow(unittest.TestCase):
 					)
 					before[rules.STATE_FIELD[doctype]] = state
 					d = as_sent(doctype, before, state=to)
-					self.assertIsNone(run(d, user=FILLER, spec_rows=SPEC))
+					self.assertIsNone(run(d, user=FILLER, spec_rows=SPEC_TWO))
 					self.assertEqual(d.coa_quality_test_parameter[1].status, "Held")
 
 	def test_a_change_of_the_grade_makes_its_changer_the_filler(self):

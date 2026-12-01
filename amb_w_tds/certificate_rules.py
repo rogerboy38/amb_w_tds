@@ -1185,16 +1185,23 @@ def enters_review_or_approval(doc):
 
 
 def grade_mark_differences(doc):
-	"""-> (numeric, differing): the certificate's test rows (title rows are no tests) that are marked as grade rows
-	and are Numeric; and the rows whose grade mark is not the mark of the same row of the certificate's
-	specification, each as (label, what differs).
+	"""-> (numeric, differing, missing): the certificate's test rows (title rows are no tests) that are marked as
+	grade rows and are Numeric; the rows whose grade mark is not the mark of the same row of the certificate's
+	specification, each as (label, what differs); and the names of the specification's grade rows that the
+	certificate does not carry as marked rows.
 
 	The same row: the certificate row's `parameter_name` equals the specification row's `specification` (its
 	parameter; title rows of the specification are not counted). When a parameter stands more than once, the first
 	certificate row of that name goes with the first such row of the specification, the second with the second.
 	A certificate row with no row of that name in the specification (typed by hand, or more of a name than the
-	specification has) has no mark to equal: marked as a grade row it differs; unmarked it is not judged. A row of
-	the specification that the certificate does not carry is not judged here."""
+	specification has) has no mark to equal: marked as a grade row it differs; unmarked it is not judged.
+
+	Review of item G.1: every grade row of the specification must be on the certificate, marked. A name that stands
+	N times as a grade row in the specification must stand N times as a marked test row on the certificate; else
+	the name is missing (once for each one that lacks). So a grade row renamed, left without a name, deleted or
+	turned into a title row on the certificate does not pass. A row of that name that is on the certificate
+	unmarked is already told as a differing row and is not told again as missing. A row of the specification that
+	is NOT a grade row and that the certificate does not carry is not judged: a certificate may omit it."""
 	marks = {}
 	for row in specification_rows(doc.get("linked_tds")):
 		if cint(row.get("custom_is_title_row")) or cint(row.get("is_title")):
@@ -1202,7 +1209,7 @@ def grade_mark_differences(doc):
 		key = cstr(row.get(SPECIFICATION_ROW_KEY)).strip()
 		if key:
 			marks.setdefault(key, []).append(cint(row.get(SPECIFICATION_GRADE_ROW_FIELD)))
-	numeric, differing, met = [], [], {}
+	numeric, differing, met, marked_here, told_unmarked = [], [], {}, {}, {}
 	for place, row in enumerate(doc.get(RESULT_TABLE) or [], 1):
 		if _is_header_row(row):
 			continue
@@ -1213,11 +1220,15 @@ def grade_mark_differences(doc):
 		key = cstr(row.get(CERTIFICATE_ROW_KEY)).strip()
 		nth = met.get(key, 0)
 		met[key] = nth + 1
+		if marked:
+			marked_here[key] = marked_here.get(key, 0) + 1
 		of_specification = marks.get(key, [])[nth : nth + 1] if key else []
 		if not of_specification:
 			if marked:
 				differing.append((label, _("a grade row here; the specification has no such row")))
 		elif bool(of_specification[0]) != marked:
+			if not marked:
+				told_unmarked[key] = told_unmarked.get(key, 0) + 1
 			differing.append(
 				(
 					label,
@@ -1226,19 +1237,25 @@ def grade_mark_differences(doc):
 					else _("a grade row in the specification, not here"),
 				)
 			)
-	return numeric, differing
+	missing = []
+	for key, of_specification in marks.items():
+		lacking = (
+			sum(1 for mark in of_specification if mark) - marked_here.get(key, 0) - told_unmarked.get(key, 0)
+		)
+		missing.extend([key] * max(lacking, 0))
+	return numeric, differing, missing
 
 
 def refuse_grade_marks_that_differ(doc):
 	"""TASKS-425 item G.1 (decision 448), both certificates, at Review and at the final approval
 	(`enters_review_or_approval`): refused, with the rows named, when a Numeric row is marked as a grade row, and
-	when a row's grade mark is not the mark of the same row in the certificate's specification
-	(`grade_mark_differences`). The mark is copied by the form when the parameters are loaded; a mark changed on a
+	when a row's grade mark is not the mark of the same row in the certificate's specification, and when a grade
+	row of the specification is not on the certificate as a marked row (`grade_mark_differences`). The mark is copied by the form when the parameters are loaded; a mark changed on a
 	row afterwards (it decides whether the row is judged by its grade or by its result) does not pass. Other saves
 	are not judged: a Draft can be saved while it is being corrected."""
 	if not enters_review_or_approval(doc):
 		return
-	numeric, differing = grade_mark_differences(doc)
+	numeric, differing, missing = grade_mark_differences(doc)
 	if numeric:
 		frappe.throw(
 			_(
@@ -1246,7 +1263,12 @@ def refuse_grade_marks_that_differ(doc):
 			).format(_(doc.doctype), doc.name or "", ", ".join(numeric)),
 			title=_("Grade row"),
 		)
-	if differing:
+	told = [_("{0} ({1})").format(label, what) for label, what in differing]
+	if missing:
+		told.append(
+			_("a grade row of the specification is not on the certificate: {0}").format(", ".join(missing))
+		)
+	if told:
 		frappe.throw(
 			_(
 				"{0} {1}: the grade mark of these rows is not the one of specification {2}: {3}. Nothing was saved. Load the parameters from the specification again, or correct the specification."
@@ -1254,7 +1276,7 @@ def refuse_grade_marks_that_differ(doc):
 				_(doc.doctype),
 				doc.name or "",
 				doc.get("linked_tds") or _("(none linked)"),
-				"; ".join(_("{0} ({1})").format(label, what) for label, what in differing),
+				"; ".join(told),
 			),
 			title=_("Grade row"),
 		)
