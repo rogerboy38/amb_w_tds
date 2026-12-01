@@ -21,6 +21,10 @@
 - `release_preview.approval` answered `product_name` from the certificate's own `item_name`, a copy fetched from its specification, which is empty where the specification carries none; the confirmation then showed the code only. The name is now read from the Item of the certificate's product (`Item.item_name`); the certificate's copy is used only when the Item gives none. The forms print "Product: code (name)" as before.
 - Tests: `tests/test_final_approval_confirmation_425.py`.
 
+### The withdrawn page names no issuer by name (TASKS-425 item F, after its scratch-site run)
+- The "withdrawn" block of `/cv` ends with "Ask the issuer for the certificate in force." The earlier sentence named the company there. This change was made after 13.12.33 and had no changelog line and no test until now.
+- Tests: `tests/test_qr_lookup_425.py` now compares all the text of each of the page's four blocks (released, withdrawn, not yet released, no match), tags taken out.
+
 ## 13.12.33 — 2026-11
 
 **Code only; no DocType change, no patch, no fixture, no migrate.** A backend restart (web + workers), `bench --site <site> clear-cache`, and the assets (the two certificate form scripts changed). Fixes after the review of TASKS-425; each is one commit and names the item of 13.12.31 or 13.12.32 it belongs to. The fix of item G.1 needs 13.12.32; the others apply on 13.12.31 without it.

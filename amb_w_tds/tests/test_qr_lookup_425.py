@@ -5,6 +5,7 @@ An amendment keeps its original's token, so one token can be carried by a cancel
 certificate and says "withdrawn" when every certificate of the token is cancelled. The page's own `get_context` and
 template are run, with the database and the redirect stood in for."""
 
+import hashlib
 import inspect
 import os
 import re
@@ -293,11 +294,57 @@ class TestThePageSaysNothingAboutTheApprover(unittest.TestCase):
 			for word in self.APPROVER_WORDS:
 				self.assertNotIn(word, html.lower(), word)
 
-	def test_all_the_text_of_the_block_is_these_lines(self):
-		text = re.sub(r"<[^>]+>", " ", self.released_block(self.shared()))
+	@staticmethod
+	def text(html):
+		"""All the text of a rendered page: its tags taken out, its white space folded."""
+		return " ".join(re.sub(r"<[^>]+>", " ", html).split())
+
+	def other(self, docstatus):
+		coa = (
+			None
+			if docstatus is None
+			else frappe._dict(name="COA-26-0001", coa_number="COA-26-0001", docstatus=docstatus)
+		)
+		return self.text(
+			page(frappe._dict(coa=coa, released=False, withdrawn=docstatus == 2, token=TOKEN, no_cache=1))
+		)
+
+	def test_all_the_text_of_the_released_page_is_this(self):
+		"""Review of TASKS-426 (R6): the WHOLE page, the grey note included, so that a name, a title or a role
+		added anywhere in it is caught, whatever its words."""
 		self.assertEqual(
-			" ".join(text.split()),
-			"Authentic AMB certificate Invented product COA Number: COA-26-0001 Status: Released",
+			self.text(self.shared()),
+			"✓ Authentic AMB certificate Invented product COA Number: COA-26-0001 Status: Released"
+			" The full certificate PDF is the source of truth. If a PDF did not open, online verification is"
+			" temporarily unavailable — the printed document in hand remains valid.",
+		)
+
+	def test_all_the_text_of_the_withdrawn_page_is_this(self):
+		"""Review of TASKS-426 (R7): the withdrawn block's exact text; it names the issuer by no name."""
+		self.assertEqual(
+			self.other(2),
+			"&#10005; Certificate withdrawn COA COA-26-0001 was cancelled and is no longer in force."
+			" No current certificate replaces it under this code. Ask the issuer for the certificate in force.",
+		)
+
+	def test_all_the_text_of_the_not_yet_released_page_is_this(self):
+		self.assertEqual(
+			self.other(0),
+			"! Certificate found — not yet released COA COA-26-0001 exists but is not in a Released state.",
+		)
+
+	def test_all_the_text_of_the_no_match_page_is_pinned(self):
+		"""This block names its issuer in two places (not ruled, unchanged). The names are not repeated here: the
+		text around them is compared, and the whole text by its sha256."""
+		text = self.other(None)
+		self.assertRegex(
+			text,
+			r"^\? No matching certificate This code did not match a current \S+ certificate\. The printed PDF"
+			r" document in hand remains the source of truth; contact \S+ \S+ to verify\.$",
+		)
+		self.assertEqual(
+			hashlib.sha256(text.encode("utf-8")).hexdigest(),
+			"a1209ba047705914855c2adad451d41a2cf6eb4d8f62cc3a1b48c6f750f5834f",
 		)
 
 	def test_an_approver_stored_on_the_certificate_is_not_printed(self):
