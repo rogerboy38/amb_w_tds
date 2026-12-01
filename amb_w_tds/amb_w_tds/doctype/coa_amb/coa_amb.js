@@ -508,6 +508,12 @@ function release_action_prompt(frm) {
                     ask_withdrawal_reason(frm, action, preview);
                     return;
                 }
+                if (preview.kind === 'approval') {
+                    // TASKS-425 item E (decision 447): the final approval is confirmed first; Yes goes on
+                    frappe.dom.unfreeze();
+                    confirm_final_approval(frm, preview, resolve);
+                    return;
+                }
                 resolve();
             },
             error: () => {
@@ -586,4 +592,70 @@ function ask_withdrawal_reason(frm, action, preview) {
         secondary_action: () => d.hide(),
     });
     d.show();
+}
+
+// ============================================================
+// TASKS-425 item E (decision 447): a confirmation before the FINAL approval, and only there
+// ============================================================
+// The lines of the confirmation, as text (every name escaped): the certificate's product, its lot, the lot's item or
+// items, and what the lot will become, all as the server sends them (`release_preview.approval`). A prompt only:
+// the server's rules for the approval are what they were, and it may still refuse.
+function approval_lines(doctype, name, preview) {
+    const esc = frappe.utils.escape_html;
+    const lines = [__('Final approval of {0} {1}.', [__(doctype), esc(name)])];
+    if (preview.product && preview.product_name && preview.product_name !== preview.product) {
+        lines.push(__('Product: {0} ({1})', [esc(preview.product), esc(preview.product_name)]));
+    } else {
+        lines.push(__('Product: {0}', [esc(preview.product || __('none'))]));
+    }
+    const held = preview.held_rows || [];
+    const items = preview.lot_items || [];
+    if (!preview.lot) {
+        lines.push(__('Lot: none. This certificate names no lot record.'));
+        lines.push(__('No lot record changes.'));
+        return lines;
+    }
+    lines.push(__('Lot: {0}', [esc(preview.lot)]));
+    if (!items.length) {
+        lines.push(__('Item of the lot: none is named on the lot record.'));
+    } else if (items.length === 1) {
+        lines.push(__('Item of the lot: {0}', [esc(items[0])]));
+    } else {
+        lines.push(__('Items of the lot: {0}', [items.map(esc).join(', ')]));
+    }
+    if (held.length) {
+        lines.push(__('Nothing changes on lot {0}: these rows are graded Held: {1}. The approval is refused while a row is Held, and the lot stays as it is.', [esc(preview.lot), held.map(esc).join(', ')]));
+    } else if (preview.refused) {
+        lines.push(__('Nothing changes on lot {0}: the lot app refuses this approval: {1}', [esc(preview.lot), esc(preview.refused)]));
+    } else if (!preview.available && preview.by_result) {
+        lines.push(__('By the result of this certificate alone, lot {0} would become {1}. Other certificates of the lot and a hand hold are not counted here, because the lot app on this site does not provide the preview.', [esc(preview.lot), esc(__(preview.by_result))]));
+    } else if (!preview.becomes) {
+        lines.push(__('Nothing changes on lot {0}: the result of this certificate is {1}, which releases and fails no lot.', [esc(preview.lot), esc(__(preview.result || 'empty'))]));
+    } else if (preview.becomes === 'Passed') {
+        lines.push(__('Lot {0} will become Passed.', [esc(preview.lot)]));
+    } else if (preview.becomes === 'Failed') {
+        lines.push(__('Lot {0} will become Failed.', [esc(preview.lot)]));
+    } else {
+        lines.push(__('Lot {0} will be {1}.', [esc(preview.lot), esc(__(preview.becomes))]));
+    }
+    if (!held.length && preview.outcome && preview.becomes) {
+        lines.push(__('In the words of the lot app: {0}.', [esc(preview.outcome)]));
+    }
+    return lines;
+}
+
+// Yes goes on with the framework's own action; No (or closing the question) runs nothing. No reason is asked.
+function confirm_final_approval(frm, preview, go_on) {
+    const lines = approval_lines(frm.doctype, frm.doc.name, preview);
+    lines.push(__('Approve it?'));
+    frappe.confirm(
+        lines.map((line) => '<p>' + line + '</p>').join(''),
+        () => {
+            frappe.dom.freeze();
+            go_on();
+        },
+        () => {
+            frm.selected_workflow_action = null;
+        }
+    );
 }

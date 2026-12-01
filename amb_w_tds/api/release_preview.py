@@ -1,5 +1,6 @@
 """TASKS-425 item D (decisions 442 and 446): what a workflow action on a certificate will do to its lot, asked
-BEFORE the action, and the one way to withdraw a release with its reason.
+BEFORE the action, and the one way to withdraw a release with its reason. Item E (decision 447): the same question
+for the final approval, for a confirmation that asks no reason.
 
 The lot app (amb_w_spc) owns the lot's status, the walk down the hierarchy and the history rows; this app asks it,
 late-bound (`certificate_rules._find_spc`), so this app keeps installing without it. The forms of COA AMB and COA
@@ -19,6 +20,9 @@ from amb_w_tds import certificate_rules as rules
 
 WITHDRAWAL = "withdrawal"
 PREVIEW_WITHDRAWAL = "preview_withdrawal"
+# TASKS-425 item E (decision 447): the final approval
+APPROVAL = "approval"
+PREVIEW_APPROVAL = "preview_approval"
 
 
 def _certificate(doctype, name):
@@ -127,14 +131,58 @@ def withdrawal(doctype, name):
 	return _answer(doc, lot, asked)
 
 
+def approves(doc, action):
+	"""True when `action` on the stored certificate is the FINAL approval (decision 447): it takes a certificate
+	that is not Approved to the state Approved (`certificate_rules.becomes_approved`). Review and Approve (Quality)
+	lead to other states and are not."""
+	if cint(doc.docstatus) != 0 or rules.state_of(doc) == rules.APPROVED:
+		return False
+	return any(state == rules.APPROVED for state, _docstatus in next_states(doc, action))
+
+
+@frappe.whitelist()
+def approval(doctype, name):
+	"""TASKS-425 item E (decision 447), for the confirmation the forms show before the final approval: the
+	certificate's product, its lot, the lot's item or items (`certificate_rules.lot_items`: both item fields of the
+	lot record), its Held rows, and what the lot would become, from the lot app's `preview_approval` with the
+	certificates that still stand for the lot, as the real approval passes them. Read only; it decides nothing: the
+	server's rules for the approval are what they were.
+
+	`becomes` is None ("nothing") when no lot is named, when a row is Held (the approval is refused, decision 432)
+	or when the certificate's result maps to no lot status; the lot app is then not asked. With a lot app that has
+	no preview (`available` false), `by_result` says what this certificate's result alone maps to."""
+	doc = _certificate(doctype, name)
+	lot = doc.get("batch_reference")
+	result = doc.get("overall_result")
+	held = rules.held_rows(doc)
+	mapped = rules.RESULT_TO_LOT_STATUS.get(result)
+	asked = NO_LOT
+	if lot and not held and mapped:
+		others = rules.standing_certificates(lot, doc.doctype, doc.name)
+		asked = _lot_preview(PREVIEW_APPROVAL, doc.doctype, doc.name, lot, result, others=others)
+	answer = _answer(doc, lot, asked)
+	answer.update(
+		product=doc.get("product_item") or None,
+		product_name=doc.get("item_name") or None,
+		lot_items=(rules.lot_items(lot) or []) if lot else [],
+		held_rows=held,
+		result=result or None,
+		by_result=mapped if (lot and not held) else None,
+	)
+	return answer
+
+
 @frappe.whitelist()
 def for_action(doctype, name, action=None):
 	"""Asked by the two forms when a workflow action is chosen: -> {"kind": "withdrawal", ...`withdrawal`} when the
-	action takes a release away from a lot, else {"kind": None}. The kind is decided here, from the certificate's
+	action takes a release away from a lot, {"kind": "approval", ...`approval`} when it is the final approval
+	(TASKS-425 item E), else {"kind": None}. The kind is decided here, from the certificate's
 	stored state and its workflow, not in the browser."""
 	doc = _certificate(doctype, name)
 	if withdraws(doc, action):
 		return dict(withdrawal(doctype, name), kind=WITHDRAWAL, action=action)
+	if approves(doc, action):
+		return dict(approval(doctype, name), kind=APPROVAL, action=action)
 	return {"kind": None, "action": action}
 
 

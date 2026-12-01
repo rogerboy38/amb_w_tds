@@ -499,7 +499,7 @@ class TestWhatTheDialogIsTold(unittest.TestCase):
 
 	def test_an_action_that_is_no_withdrawal_asks_nothing(self):
 		with Endpoint(stored("COA AMB2", "Pending Supervisor")) as e:
-			for action in ("Reject", "Return for correction", "Approve"):
+			for action in ("Reject", "Return for correction"):
 				self.assertEqual(
 					api.for_action("COA AMB2", "COA-1", action).get("kind") == "withdrawal", False, action
 				)
