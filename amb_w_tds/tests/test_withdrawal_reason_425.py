@@ -340,6 +340,19 @@ def workflows():
 		return {w["document_type"]: w for w in json.load(f) if w["document_type"] in BOTH}
 
 
+def framework_has_permission(doctype, ptype="read", doc=None, user=None, *, print_logs=True, **kw):
+	"""`frappe.permissions.has_permission` of Frappe 16.17.5 for a stand-in certificate (`stored`), as far as these
+	endpoints use it. A user who is refused: with `print_logs` (the default, and what `Document.has_permission`
+	always asks) the framework's decorator `print_has_permission_check_logs` adds ONE message to the response's
+	message log, and for a document its text is empty (the inner question about the type, printing too, removes the
+	log list before the outer one joins it); without `print_logs` nothing is added. The answer is the same."""
+	assert doc is not None and doc.doctype == doctype, (doctype, doc)
+	held = ptype in doc.permissions
+	if not held and print_logs:
+		doc.messages.append({"message": "", "title": "Message"})
+	return held
+
+
 def stored(doctype, state, docstatus=0, lot="LOT-1", name="COA-1"):
 	d = types.SimpleNamespace(doctype=doctype, name=name, docstatus=docstatus, batch_reference=lot)
 	setattr(d, rules.STATE_FIELD[doctype], state)
@@ -347,7 +360,14 @@ def stored(doctype, state, docstatus=0, lot="LOT-1", name="COA-1"):
 	d.check_permission = mock.Mock()
 	# TASKS-426 item F: the permissions of the certificate type the user holds (all of them, unless a test says less)
 	d.permissions = {"read", "write", "submit", "cancel", "amend"}
-	d.has_permission = lambda permtype="read", **kw: permtype in d.permissions
+	# Site run of TASKS-426 (item F.3): the framework's permission question as Frappe 16.17.5 answers it.
+	# `d.messages` is the message log of the response; `Document.has_permission` cannot ask without printing (it
+	# takes `permtype`, `debug` and `user` only), `frappe.permissions.has_permission` can (`framework_has_permission`).
+	d.messages = []
+	d.flags = frappe._dict()
+	d.has_permission = lambda permtype="read", *, debug=False, user=None: (
+		True if d.flags.ignore_permissions else framework_has_permission(d.doctype, permtype, d)
+	)
 	d.as_dict = lambda: {"doctype": doctype, "name": name}
 	d.cancel = mock.Mock()
 	# Review of TASKS-426 (R3): what a plain cancel uses of the document: `set` (recorded in `d.sets`), the meta's
@@ -418,6 +438,9 @@ class Endpoint:
 			ValidationError=frappe.ValidationError,
 			PermissionError=frappe.PermissionError,
 			get_roles=lambda *a: list(self.roles),
+			# site run of TASKS-426 (item F.3): the framework's own permission function, and the message log
+			permissions=types.SimpleNamespace(has_permission=framework_has_permission),
+			message_log=self.doc.messages,
 			clear_last_message=mock.Mock(),
 			log_error=mock.Mock(),
 			get_traceback=lambda: "the traceback",
@@ -737,7 +760,7 @@ class TestTheCallThatCarriesTheReason(unittest.TestCase):
 RUNNER = r"""
 const fs = require("fs"), vm = require("vm");
 const cfg = JSON.parse(process.argv[1]);
-const out = { calls: [], dialogs: [], resolved: false, unfreeze: 0, freeze: 0, reloads: 0, messages: [], errors: [], selected: "unset", primary: [], order: [] };
+const out = { calls: [], dialogs: [], resolved: false, unfreeze: 0, freeze: 0, reloads: 0, messages: [], errors: [], selected: "unset", primary: [], order: [], box: [] };
 const handlers = {};
 const loose = () => new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => "" : loose()), apply: () => loose() });
 const escape_html = (txt) => (!txt ? "" : String(txt).replace(/[&<>"'`=]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "`": "&#x60;", "=": "&#x3D;" }[c])));
@@ -752,7 +775,14 @@ const frappe = {
   ui: { form: { on(doctype, h) { handlers[doctype] = Object.assign(handlers[doctype] || {}, h); } }, Dialog },
   call(opts) {
     out.calls.push({ method: opts.method, args: opts.args, freeze: opts.freeze === true });
-    if (opts.method.endsWith(".for_action")) { if (cfg.fail) { opts.error && opts.error(); } else { opts.callback({ message: cfg.preview }); } return; }
+    if (opts.method.endsWith(".for_action")) {
+      if (cfg.fail) { opts.error && opts.error(); return; }
+      opts.callback({ message: cfg.preview });
+      // as the framework's request (request.js, `cleanup`, which runs AFTER the call's own callback): the messages
+      // the server sent with a successful answer are shown, and the message box is emptied and hidden first
+      if (cfg.server_messages) { frappe.hide_msgprint(); frappe.msgprint(cfg.server_messages); }
+      return;
+    }
     if (opts.method.endsWith(".withdraw")) {
       // as the framework's request: the call's own freeze is set, then lifted whatever the answer
       if (opts.freeze) frappe.dom.freeze();
@@ -762,7 +792,18 @@ const frappe = {
     }
   },
   dom: { unfreeze() { out.unfreeze += 1; }, freeze() { out.freeze += 1; } },
-  msgprint(m) { out.messages.push(m); },
+  // `out.messages`: every message call of the form's own script. `out.box`: what the one message box of the desk
+  // shows at the end (ui/messages.js: nothing for an empty argument; a list is shown message by message, each a
+  // JSON text as the server sends it; `hide_msgprint` empties the box)
+  msgprint(m) {
+    if (!m) return;
+    if (Array.isArray(m)) { m.forEach((one) => frappe.msgprint(one)); return; }
+    if (typeof m === "string" && m.startsWith("{")) { const sent = JSON.parse(m); out.box.push({ title: sent.title || "Message", message: sent.message == null ? "" : sent.message, from: "server" }); return; }
+    out.messages.push(m);
+    const shown = typeof m === "string" ? { message: m } : m;
+    out.box.push({ title: shown.title || "Message", message: shown.message == null ? "" : shown.message, from: "form" });
+  },
+  hide_msgprint() { out.box = []; },
   utils: { escape_html },
   db: loose(), model: loose(), provide() {}, require() {}, realtime: loose(), listview_settings: {},
 };

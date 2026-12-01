@@ -13,6 +13,7 @@ Reads write nothing. With a lot app from before TASKS-425 (no `preview_withdrawa
 """
 
 import frappe
+import frappe.permissions
 from frappe import _
 from frappe.utils import cint, escape_html
 
@@ -90,6 +91,26 @@ def withdraws(doc, action=None):
 PERMISSION_LABEL = {"cancel": "Cancel", "write": "Write"}
 
 
+def holds(doc, ptype):
+	"""Site run of TASKS-426 (item F.3): does the user hold the permission `ptype` on this certificate? The question
+	of `Document.has_permission`, asked WITHOUT its message.
+
+	`doc.has_permission(ptype)` is `frappe.permissions.has_permission(doc.doctype, ptype, doc)`, whose `print_logs`
+	is then True: for a user who is refused, the framework adds a message of its own to the response's message log
+	(`print_has_permission_check_logs`), and here that message is EMPTY (the inner question about the certificate
+	type, also printing, takes the log away before the outer one prints it). The desk shows the messages of a
+	successful answer after the call's own callback has run, and hides the message box first (`request.js`): so the
+	form's sentence was replaced by a box titled "Message" with nothing in it.
+
+	The same function is called here with `print_logs=False`: the same role permissions, `if_owner`, user
+	permissions, shares and permission hooks, in the same order (the parameter decides only whether the message is
+	printed); `ignore_permissions` on the document is honoured as `Document.has_permission` does. So `for_action`
+	answers with no server message, and `withdraw`'s refusal carries its one sentence and nothing beside it."""
+	if doc.flags.ignore_permissions:
+		return True
+	return bool(frappe.permissions.has_permission(doc.doctype, ptype, doc, print_logs=False))
+
+
 def not_allowed(doc, action=None):
 	"""TASKS-426 item F.3 (decision 455): None when the user holds the rights the withdrawal `action` needs on the
 	stored certificate, else ONE plain sentence that names the right that is missing. Asked before the reason
@@ -121,7 +142,7 @@ def not_allowed(doc, action=None):
 			).format(_(doc.doctype), doc.name, _(action), ", ".join(_(role) for role in allowed))
 		cancels = any(docstatus == 2 for _state, docstatus in next_states(doc, action))
 	for needs in ("write", "cancel") if cancels else ("write",):
-		if not doc.has_permission(needs):
+		if not holds(doc, needs):
 			return _(
 				"{0} {1}: your user does not hold the {2} permission on {0}, which this action needs. Nothing was changed. A System Manager can give it to your role in Role Permission Manager."
 			).format(_(doc.doctype), doc.name, _(PERMISSION_LABEL[needs]))

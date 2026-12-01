@@ -303,6 +303,106 @@ class TestTheCallAnswersTheSameSentence(unittest.TestCase):
 		self.assertTrue(callable(rules.refuse_withdrawal_without_reason))
 
 
+class TestNoMessageOfTheFrameworkBesideTheSentence(unittest.TestCase):
+	"""Site run of TASKS-426 (defect 1, item F.3): in the browser the sentence never showed. `not_allowed` asked
+	`doc.has_permission`, which makes the framework add a message of its own (an empty one) to the response; the
+	desk shows the server's messages after the call's callback and empties the message box first, so the form's
+	sentence was replaced by an empty box. The right is now asked without the framework's message."""
+
+	REFUSED = (
+		("no Cancel", {"read", "write", "submit", "amend"}, QM),
+		("no Write", {"read", "cancel"}, QM),
+		("neither", {"read"}, QM),
+		("no role of the workflow", None, SM),
+	)
+
+	def test_the_stand_in_prints_as_the_framework_does(self):
+		"""The model is honest: the printing question adds one (empty) message for a refused user, the
+		non-printing one adds none, and both give the same answer; a user who holds the right gets no message."""
+		doc = shared({"read", "write"})
+		self.assertIs(doc.has_permission("cancel"), False)
+		self.assertEqual(doc.messages, [{"message": "", "title": "Message"}])
+		doc = shared({"read", "write"})
+		self.assertIs(item_d.framework_has_permission("COA AMB", "cancel", doc, print_logs=False), False)
+		self.assertEqual(doc.messages, [])
+		self.assertIs(doc.has_permission("write"), True)
+		self.assertEqual(doc.messages, [])
+
+	def test_the_framework_is_what_the_stand_in_says(self):
+		"""Read from the installed framework, no site needed: `Document.has_permission` cannot be asked not to
+		print; `frappe.permissions.has_permission` takes `print_logs` (default True) and is wrapped by the decorator
+		that prints for a refused user."""
+		import inspect
+
+		import frappe.permissions
+		from frappe.model.document import Document
+
+		self.assertEqual(
+			list(inspect.signature(Document.has_permission).parameters)[1:], ["permtype", "debug", "user"]
+		)
+		parameters = inspect.signature(frappe.permissions.has_permission).parameters
+		self.assertIs(parameters["print_logs"].default, True)
+		self.assertEqual(list(parameters)[:3], ["doctype", "ptype", "doc"])
+		self.assertIn(
+			"@print_has_permission_check_logs\ndef has_permission(", inspect.getsource(frappe.permissions)
+		)
+		printer = inspect.getsource(frappe.permissions.print_has_permission_check_logs)
+		self.assertIn('print_logs = kwargs.get("print_logs", True)', printer)
+		self.assertIn("if not result and self_perm_check and print_logs:\n\t\t\tmsgprint(", printer)
+
+	def test_the_answer_for_a_refused_user_comes_with_no_server_message(self):
+		for case, permissions, roles in self.REFUSED:
+			for action in ("Cancel", None) if roles is QM else ("Cancel",):
+				with self.subTest(case=case, action=action), Endpoint(shared(permissions), roles=roles) as e:
+					answer = api.for_action("COA AMB", "COA-1", action)
+					self.assertTrue(answer["not_allowed"])
+					self.assertEqual(e.fake.message_log, [])
+
+	def test_the_answer_for_a_user_who_may_comes_with_none_either(self):
+		with Endpoint(shared(), roles=QM) as e:
+			self.assertIsNone(api.for_action("COA AMB", "COA-1", "Cancel")["not_allowed"])
+			self.assertEqual(e.fake.message_log, [])
+
+	def test_the_reject_of_an_approved_certificate_too(self):
+		for doctype in item_d.BOTH:
+			doc = stored(doctype, "Approved")
+			doc.permissions = {"read"}
+			with self.subTest(doctype=doctype), Endpoint(doc, roles=QM) as e:
+				self.assertIn(NO_WRITE, api.for_action(doctype, "COA-1", "Reject")["not_allowed"])
+				self.assertEqual(e.fake.message_log, [])
+
+	def test_the_refusal_of_the_call_carries_its_one_sentence_and_nothing_beside_it(self):
+		"""`withdraw` throws the sentence (the framework's `throw` is what puts THAT message in the response); the
+		permission question itself adds none."""
+		for case, permissions, roles in self.REFUSED:
+			with self.subTest(case=case), Endpoint(shared(permissions), roles=roles) as e:
+				with self.assertRaises(frappe.PermissionError) as refused:
+					api.withdraw("COA AMB", "COA-1", "Cancel", REASON)
+				self.assertIn("Nothing was changed", str(refused.exception))
+				self.assertEqual(e.fake.message_log, [])
+
+	def test_the_right_is_asked_of_the_frameworks_own_function_for_this_document(self):
+		"""The same question as `doc.has_permission`: the same function, for this document (so role permissions,
+		`if_owner`, user permissions and shares are judged as before), with only the printing off."""
+		doc = shared()
+		with Endpoint(doc, roles=QM) as e:
+			e.fake.permissions.has_permission = mock.Mock(return_value=1)
+			self.assertIs(api.holds(doc, "cancel"), True)
+			e.fake.permissions.has_permission.assert_called_once_with(
+				"COA AMB", "cancel", doc, print_logs=False
+			)
+			e.fake.permissions.has_permission = mock.Mock(return_value=0)
+			self.assertIs(api.holds(doc, "write"), False)
+
+	def test_a_document_that_ignores_permissions_is_not_asked_as_before(self):
+		doc = shared({"read"})
+		doc.flags.ignore_permissions = True
+		with Endpoint(doc, roles=QM) as e:
+			self.assertEqual((doc.has_permission("cancel"), api.holds(doc, "cancel")), (True, True))
+			self.assertIsNone(api.not_allowed(doc, None))
+			self.assertEqual(e.fake.message_log, [])
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # the two forms, under node (the runner of item D)
 # ---------------------------------------------------------------------------------------------------------------
@@ -322,6 +422,33 @@ class FormBase(item_d.FormBase):
 			message["message"],
 			"COA AMB COA-1: your user does not hold the Cancel permission &lt;b&gt;x&lt;/b&gt;",
 		)
+
+	def test_the_sentence_is_shown_once_and_stays_in_the_message_box(self):
+		"""Site run of TASKS-426 (defect 1): the answer of the fixed server carries no message of its own, so the one
+		thing in the desk's message box is the form's sentence, shown by ONE message call."""
+		out = self.form(self.withdrawal(not_allowed=SENTENCE), action="Cancel")
+		self.assertEqual(len(out["messages"]), 1)
+		self.assertEqual(
+			out["box"],
+			[
+				{
+					"title": "Not permitted",
+					"message": "COA AMB COA-1: your user does not hold the Cancel permission &lt;b&gt;x&lt;/b&gt;",
+					"from": "form",
+				}
+			],
+		)
+
+	def test_what_the_browser_showed_while_the_server_sent_an_empty_message(self):
+		"""The mechanism the site run met, kept as a test of the runner's model of the desk: an answer that carries
+		a server message (the framework's empty permission message, as it travels) empties the box after the form's
+		call and shows the server's message instead. This is why the server must send none."""
+		empty = json.dumps({"message": "", "title": "Message"})
+		out = self.form(self.withdrawal(not_allowed=SENTENCE), action="Cancel", server_messages=[empty])
+		self.assertEqual(len(out["messages"]), 1)  # the form did show its sentence
+		self.assertEqual(
+			out["box"], [{"title": "Message", "message": "", "from": "server"}]
+		)  # and it was lost
 
 	def test_the_sentence_alone_is_enough_for_the_form(self):
 		"""Review of TASKS-426 (R11): the answer for a refused user carries no lot and no records."""
