@@ -1,7 +1,9 @@
 """Public COA verification endpoint: /cv?t=<token>  (P1.4, T120 §8).
 
 Resolves an opaque per-lot token to the COA's CURRENT shared PDF and 302-redirects to it
-(double validation: the scan opens the real document). Fail-safe: if the token is unknown or
+(double validation: the scan opens the real document). TASKS-425 item F (decision 435): of the certificates that
+carry the token (an amendment keeps its original's), the one in force is shown; a PDF is opened only for a shared
+certificate; when every certificate of the token is cancelled the page says "withdrawn". Fail-safe: if the token is unknown or
 no reachable shared PDF exists, render a minimal confirmation page (NOT a data dump) instead of
 erroring — the printed PDF in hand stays the source of truth. Guest-accessible.
 """
@@ -14,14 +16,19 @@ def get_context(context):
     token = (frappe.form_dict.get("t") or "").strip()
     coa = None
     if token:
-        coa = frappe.db.get_value(
-            "COA AMB",
-            {"qr_token": token},
-            ["name", "coa_number", "item_name", "docstatus"],
-            as_dict=True,
-        )
+        # TASKS-425 item F (decision 435): a token can be carried by a cancelled original and its amendments; the
+        # scan shows the certificate in force (`coa_qr.certificate_for_token`), not whichever row the database
+        # returns first.
+        from amb_w_tds.coa_qr import certificate_for_token
 
-    if coa:
+        coa = certificate_for_token(token)
+
+    released = bool(coa) and coa.get("docstatus") == 1
+    # every certificate of this token is cancelled: the page says so and opens NO PDF (the safer of the two; before,
+    # the shared PDF of a cancelled certificate was opened like that of a certificate in force)
+    withdrawn = bool(coa) and coa.get("docstatus") == 2
+
+    if released:
         try:
             from amb_w_tds.coa_qr import shared_pdf_url
 
@@ -37,6 +44,7 @@ def get_context(context):
     # fail-safe confirmation page (minimal metadata only; never errors, never dumps results)
     context.token = token
     context.coa = coa
-    context.released = bool(coa) and coa.get("docstatus") == 1
+    context.released = released
+    context.withdrawn = withdrawn
     context.no_cache = 1
     return context

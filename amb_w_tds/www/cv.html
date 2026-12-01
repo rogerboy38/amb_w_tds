@@ -10,6 +10,11 @@
     <p style="color:#888;font-size:13px">The full certificate PDF is the source of truth.
        If a PDF did not open, online verification is temporarily unavailable — the printed
        document in hand remains valid.</p>
+  {% elif coa and withdrawn %}
+    <div style="font-size:48px;color:#c0392b">&#10005;</div>
+    <h2>Certificate withdrawn</h2>
+    <p>COA {{ coa.coa_number or coa.name }} was cancelled and is no longer in force. No current
+       certificate replaces it under this code. Contact AMB Wellness for the certificate in force.</p>
   {% elif coa %}
     <div style="font-size:48px;color:#e0a800">!</div>
     <h2>Certificate found — not yet released</h2>

@@ -46,6 +46,37 @@ def get_or_create_token(doc):
     return token
 
 
+# TASKS-425 item F (decision 435): which certificate a token shows. An amendment keeps its original's token (the
+# form's Amend copies it, "no copy" or not; `get_or_create_token` keeps a token that is there), so one token can be
+# carried by a cancelled original and its amendments.
+TOKEN_FIELDS = ["name", "coa_number", "item_name", "docstatus", "amended_from", "creation"]
+# The order of preference by docstatus: shared (in force), then a draft, then cancelled.
+TOKEN_PREFERENCE = (1, 0, 2)
+
+
+def certificates_of_token(token):
+    """Every COA AMB that carries `token`, the newest first (by creation, then by name)."""
+    if not token:
+        return []
+    rows = frappe.get_all("COA AMB", filters={"qr_token": token}, fields=TOKEN_FIELDS)
+    return sorted(rows, key=lambda r: (str(r.get("creation") or ""), str(r.get("name") or "")), reverse=True)
+
+
+def certificate_for_token(token):
+    """Decision 435: the ONE certificate a scan of `token` shows, or None when no certificate carries it.
+
+    The certificate that is not cancelled; when more than one is not cancelled, a shared one (docstatus 1: the
+    certificate in force) before a draft, and among equals the newest (the newest amendment). Only when EVERY
+    certificate of the token is cancelled is a cancelled one returned (the newest): the page then says that the
+    certificate was withdrawn and opens no PDF (`www/cv.py`). Reads the database; never a cache."""
+    rows = certificates_of_token(token)
+    for docstatus in TOKEN_PREFERENCE:
+        for row in rows:
+            if int(row.get("docstatus") or 0) == docstatus:
+                return row
+    return None
+
+
 def shared_pdf_url(coa_name):
     """file_url of the most recent SHARED (is_private=0) PDF attached to this COA, else None."""
     rows = frappe.get_all(
