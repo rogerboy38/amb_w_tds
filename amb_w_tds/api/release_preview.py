@@ -14,7 +14,7 @@ Reads write nothing. With a lot app from before TASKS-425 (no `preview_withdrawa
 
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, escape_html
 
 from amb_w_tds import certificate_rules as rules
 
@@ -85,8 +85,8 @@ def withdraws(doc, action=None):
 	return False
 
 
-# TASKS-426 item F (decision 455): the permission of the certificate type that a withdrawal needs: Cancel when the
-# action cancels the certificate, Write when it saves it (the Reject). The labels are the framework's own.
+# TASKS-426 item F (decision 455): the permissions of the certificate type that a withdrawal needs: Write when the
+# action saves the certificate (the Reject); Write and then Cancel when it cancels it. The labels are the framework's.
 PERMISSION_LABEL = {"cancel": "Cancel", "write": "Write"}
 
 
@@ -96,12 +96,14 @@ def not_allowed(doc, action=None):
 	dialog is opened (`for_action`) and again by `withdraw`, so that nobody types a reason for an action that is then
 	refused with a bare permission error.
 
-	Two rights, the same two the framework then asks: the workflow's (the user holds a role of a transition of that
-	name from the stored state; none without `action`, a plain cancel), and the permission of the certificate type:
-	Cancel when the action cancels the certificate, Write when it saves it (the Reject). It gives no right and takes
-	none: the framework's own checks run as before (a transition's condition and the self-approval rule included,
-	which are not judged here; the two withdrawals of the shipped workflows carry neither)."""
-	needs = "write" if action else "cancel"
+	The rights the framework then asks, in its order, and the FIRST one missing is named: the workflow's (the user
+	holds a role of a transition of that name from the stored state; none without `action`, a plain cancel), then
+	the permissions of the certificate type: Write when the action saves the certificate (the Reject); Write and then
+	Cancel when it cancels it (the framework's cancel is a save: `Document.save` asks Write, then
+	`check_docstatus_transition` asks Cancel). It gives no right and takes none: the framework's own checks run as
+	before (a transition's condition and the self-approval rule included, which are not judged here; the two
+	withdrawals of the shipped workflows carry neither)."""
+	cancels = not action
 	if action:
 		workflow = _workflow(doc.doctype)
 		state = rules.state_of(doc)
@@ -117,12 +119,12 @@ def not_allowed(doc, action=None):
 			return _(
 				"{0} {1}: the workflow gives the action {2} to the role {3}, and your user does not hold it. Nothing was changed."
 			).format(_(doc.doctype), doc.name, _(action), ", ".join(_(role) for role in allowed))
-		if any(docstatus == 2 for _state, docstatus in next_states(doc, action)):
-			needs = "cancel"
-	if not doc.has_permission(needs):
-		return _(
-			"{0} {1}: your user does not hold the {2} permission on {0}, which this action needs. Nothing was changed. A System Manager can give it to your role in Role Permission Manager."
-		).format(_(doc.doctype), doc.name, _(PERMISSION_LABEL[needs]))
+		cancels = any(docstatus == 2 for _state, docstatus in next_states(doc, action))
+	for needs in ("write", "cancel") if cancels else ("write",):
+		if not doc.has_permission(needs):
+			return _(
+				"{0} {1}: your user does not hold the {2} permission on {0}, which this action needs. Nothing was changed. A System Manager can give it to your role in Role Permission Manager."
+			).format(_(doc.doctype), doc.name, _(PERMISSION_LABEL[needs]))
 	return None
 
 
@@ -262,10 +264,18 @@ def for_action(doctype, name, action=None):
 	doc = _certificate(doctype, name)
 	if withdraws(doc, action):
 		# TASKS-426 item F.3: `not_allowed` is None, or the sentence that names the right the user lacks; the form then
-		# shows it and asks no reason
-		return dict(
-			withdrawal(doctype, name), kind=WITHDRAWAL, action=action, not_allowed=not_allowed(doc, action)
-		)
+		# shows it and asks no reason. It is judged FIRST: a user who is refused gets the sentence and nothing of the
+		# lot (the lot app's preview is not run for them).
+		missing = not_allowed(doc, action)
+		if missing:
+			return {
+				"doctype": doc.doctype,
+				"name": doc.name,
+				"kind": WITHDRAWAL,
+				"action": action,
+				"not_allowed": missing,
+			}
+		return dict(withdrawal(doctype, name), kind=WITHDRAWAL, action=action, not_allowed=None)
 	if approves(doc, action):
 		return dict(approval(doctype, name), kind=APPROVAL, action=action)
 	return {"kind": None, "action": action}
@@ -276,7 +286,7 @@ def withdraw(doctype, name, action=None, reason=None):
 	"""Take the release away, with its reason: run the workflow action `action` (the Reject of an Approved
 	certificate, the Cancel of a shared COA AMB) through the framework's own `apply_workflow`, which checks the
 	user's role and the transition as for any workflow action; without `action`, cancel a submitted COA AMB (the
-	framework checks the cancel permission). The reason is given to the rules for this one call
+	framework asks Write and Cancel). The reason is given to the rules for this one call
 	(`certificate_rules.withdrawal_reason_given`); they keep it on the certificate and pass it to the lot app.
 
 	Refused here: a user without the workflow's role or without the permission the action needs (`not_allowed`: the
@@ -284,10 +294,11 @@ def withdraw(doctype, name, action=None, reason=None):
 	needs no reason and is run by the workflow's own endpoint)."""
 	doc = _certificate(doctype, name)
 	if withdraws(doc, action):
-		# TASKS-426 item F.3: the right that is missing, in a plain sentence, before a reason is asked or judged
+		# TASKS-426 item F.3: the right that is missing, in a plain sentence, before a reason is asked or judged.
+		# Escaped here: the desk shows a thrown message as markup (the forms escape `for_action`'s answer themselves).
 		missing = not_allowed(doc, action)
 		if missing:
-			frappe.throw(missing, frappe.PermissionError, title=_("Not permitted"))
+			frappe.throw(escape_html(missing), frappe.PermissionError, title=_("Not permitted"))
 	if not rules.clean_reason(reason):
 		frappe.throw(
 			_("A reason is required to take the release of {0} {1} away.").format(_(doctype), name),

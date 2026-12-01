@@ -63,6 +63,32 @@ class TestTheWorkflowAndThePermissionAgree(unittest.TestCase):
 		self.assertEqual(permissions["System Manager"]["cancel"], 1)
 		self.assertEqual(permissions["Quality Inspector"]["cancel"], 0)
 
+	def test_the_three_rows_whole(self):
+		"""Review of TASKS-426 (R5): every right of every row, so that "nothing else changed" is pinned. Against
+		the rows before this task, the one difference is Quality Manager's cancel."""
+		every = "read write create delete submit cancel amend print email export import report share".split()
+
+		def row(role, held):
+			return dict({right: int(right in held.split()) for right in every}, role=role)
+
+		self.assertEqual(
+			doctype_permissions("coa_amb"),
+			{
+				"System Manager": row(
+					"System Manager",
+					"read write create delete submit cancel amend print email export report share",
+				),
+				"Quality Manager": row(
+					"Quality Manager", "read write create submit cancel amend print email export report share"
+				),
+				"Quality Inspector": row("Quality Inspector", "read write create print report"),
+			},
+		)
+		with open(
+			os.path.join(PKG, "amb_w_tds", "doctype", "coa_amb", "coa_amb.json"), encoding="utf-8"
+		) as f:
+			self.assertEqual(len(json.load(f)["permissions"]), 3)  # and no row at another level
+
 	def test_the_fixture_of_custom_permissions_ships_no_row_for_the_customer_certificate(self):
 		"""A site's custom rows for a DocType replace the DocType's own. The app ships none for COA AMB: one shipped
 		row would, on a site without rows of its own, leave that row as the only permission of the certificate."""
@@ -98,7 +124,50 @@ class TestTheRightThatIsMissing(unittest.TestCase):
 	def test_neither_right(self):
 		with Endpoint(shared({"read"}), roles=("Quality Inspector",)) as e:
 			self.assertIn(NO_ROLE, api.not_allowed(e.doc, "Cancel"))
-			self.assertIn(NO_CANCEL, api.not_allowed(e.doc, None))
+			# a plain cancel asks no role; of the two permissions the first the framework asks is named
+			self.assertIn(f"{NO_WRITE} COA AMB", api.not_allowed(e.doc, None))
+
+	def test_a_cancel_needs_write_and_then_cancel_and_the_first_one_missing_is_named(self):
+		"""Review of TASKS-426 (R1): the framework's cancel is a save: it asks Write, then Cancel. A user who holds
+		Cancel without Write is told so before any reason is asked, not refused by the framework afterwards."""
+		for action in ("Cancel", None):
+			with self.subTest(action=action):
+				with Endpoint(shared({"read", "cancel"}), roles=QM) as e:
+					sentence = api.not_allowed(e.doc, action)
+					self.assertIn(f"{NO_WRITE} COA AMB, which this action needs", sentence)
+					self.assertNotIn("Cancel permission", sentence)
+				with Endpoint(shared({"read"}), roles=QM) as e:
+					self.assertIn(
+						f"{NO_WRITE} COA AMB", api.not_allowed(e.doc, action)
+					)  # Write is asked first
+				with Endpoint(shared({"read", "write"}), roles=QM) as e:
+					self.assertIn(NO_CANCEL, api.not_allowed(e.doc, action))
+				with Endpoint(shared({"read", "write", "cancel"}), roles=QM) as e:
+					self.assertIsNone(api.not_allowed(e.doc, action))
+
+	def test_the_role_is_asked_for_the_stored_state_only(self):
+		"""Review of TASKS-426 (R8): a role that holds the action from another state does not hold it from this one,
+		and the sentence names the roles of the stored state only. A stand-in workflow: the shipped ones give Reject
+		to one role from every state."""
+		flow = frappe._dict(
+			states=[
+				frappe._dict(state=s, doc_status="0") for s in ("Draft", "Pending Supervisor", "Approved")
+			],
+			transitions=[
+				frappe._dict(
+					state="Pending Supervisor", action="Reject", next_state="Draft", allowed="Quality User"
+				),
+				frappe._dict(
+					state="Approved", action="Reject", next_state="Draft", allowed="Quality Manager"
+				),
+			],
+		)
+		with Endpoint(stored("COA AMB2", "Approved"), roles=("Quality User",)) as e:
+			with mock.patch.object(api, "_workflow", lambda doctype: flow):
+				sentence = api.not_allowed(e.doc, "Reject")
+				self.assertIn("gives the action Reject to the role Quality Manager, and your user", sentence)
+				e.roles[:] = ["Quality Manager"]
+				self.assertIsNone(api.not_allowed(e.doc, "Reject"))
 
 	def test_the_reject_of_an_approved_certificate_needs_the_role_and_write(self):
 		for doctype in item_d.BOTH:
@@ -130,7 +199,41 @@ class TestWhatTheFormIsTold(unittest.TestCase):
 			answer = api.for_action("COA AMB", "COA-1", "Cancel")
 			self.assertEqual(answer["kind"], "withdrawal")
 			self.assertIn(NO_CANCEL, answer["not_allowed"])
-			self.assertEqual(len(answer["records"]), 3)  # the preview is still the lot app's
+
+	def test_a_system_manager_alone_is_told_the_workflows_role(self):
+		"""Review of TASKS-426 (R4): the acceptance case of item F.4, through the call the form makes."""
+		with Endpoint(shared(), roles=SM):
+			answer = api.for_action("COA AMB", "COA-1", "Cancel")
+			self.assertEqual((answer["kind"], answer["action"]), ("withdrawal", "Cancel"))
+			self.assertIn(NO_ROLE, answer["not_allowed"])
+		for doctype in item_d.BOTH:
+			with self.subTest(doctype=doctype), Endpoint(stored(doctype, "Approved"), roles=SM):
+				answer = api.for_action(doctype, "COA-1", "Reject")
+				self.assertEqual(answer["kind"], "withdrawal")
+				self.assertIn(
+					"the workflow gives the action Reject to the role Quality Manager, and your user does not hold it",
+					answer["not_allowed"],
+				)
+
+	def test_a_user_who_is_refused_gets_the_sentence_and_nothing_of_the_lot(self):
+		"""Review of TASKS-426 (R11): the right is judged first; the lot app's preview is not run for a refused user
+		(no lot, no records, no Error Log from a preview that faults)."""
+		for doc, roles in ((shared(), SM), (shared({"read", "cancel"}), QM), (shared({"read", "write"}), QM)):
+			with Endpoint(doc, roles=roles, preview=KeyError("level")) as e:
+				answer = api.for_action("COA AMB", "COA-1", "Cancel")
+				self.assertEqual(
+					sorted(answer), ["action", "doctype", "kind", "name", "not_allowed"], sorted(answer)
+				)
+				self.assertEqual(
+					(answer["doctype"], answer["name"], answer["kind"], answer["action"]),
+					("COA AMB", "COA-1", "withdrawal", "Cancel"),
+				)
+				self.assertEqual(answer["not_allowed"], api.not_allowed(doc, "Cancel"))
+				self.assertEqual(e.asked, [])
+				e.fake.log_error.assert_not_called()
+		with Endpoint(shared(), roles=QM) as e:  # a user who may: the preview is the lot app's, as before
+			answer = api.for_action("COA AMB", "COA-1", "Cancel")
+			self.assertEqual((len(answer["records"]), answer["not_allowed"], len(e.asked)), (3, None, 1))
 
 	def test_an_action_that_is_no_withdrawal_is_not_judged_here(self):
 		with Endpoint(stored("COA AMB", "Pending Supervisor"), roles=SM):
@@ -156,9 +259,28 @@ class TestTheCallAnswersTheSameSentence(unittest.TestCase):
 	def test_without_the_workflows_role(self):
 		self.assertIn(NO_ROLE, self.refused(shared(), SM, "Cancel"))
 
+	def test_without_the_write_permission_a_holder_of_cancel_is_refused_here_too(self):
+		"""Review of TASKS-426 (R1)."""
+		for action in ("Cancel", None):
+			self.assertIn(f"{NO_WRITE} COA AMB", self.refused(shared({"read", "cancel"}), QM, action))
+
 	def test_the_right_is_named_before_a_reason_is_asked(self):
 		for reason in (None, "", "  "):
-			self.assertIn(NO_CANCEL, self.refused(shared({"read"}), QM, "Cancel", reason=reason))
+			self.assertIn(NO_CANCEL, self.refused(shared({"read", "write"}), QM, "Cancel", reason=reason))
+
+	def test_the_thrown_sentence_is_escaped(self):
+		"""Review of TASKS-426 (R13): the desk shows a thrown message as markup. `for_action` answers the sentence
+		as it is (the forms escape it); `withdraw` throws it escaped."""
+		doc = stored("COA AMB", "Certificate Shared", docstatus=1, name="COA-<b>1</b>")
+		doc.permissions = {"read", "write"}
+		with Endpoint(doc, roles=QM):
+			plain = api.for_action("COA AMB", doc.name, "Cancel")["not_allowed"]
+			self.assertIn("COA AMB COA-<b>1</b>: your user", plain)
+			with self.assertRaises(frappe.PermissionError) as refused:
+				api.withdraw("COA AMB", doc.name, "Cancel", REASON)
+		self.assertIn("COA AMB COA-&lt;b&gt;1&lt;/b&gt;: your user", str(refused.exception))
+		self.assertNotIn("<", str(refused.exception))
+		doc.cancel.assert_not_called()
 
 	def test_with_both_rights_the_reason_is_still_mandatory(self):
 		"""Decision 446 is not weakened: a Quality Manager who may cancel is refused without a reason."""
@@ -200,6 +322,13 @@ class FormBase(item_d.FormBase):
 			message["message"],
 			"COA AMB COA-1: your user does not hold the Cancel permission &lt;b&gt;x&lt;/b&gt;",
 		)
+
+	def test_the_sentence_alone_is_enough_for_the_form(self):
+		"""Review of TASKS-426 (R11): the answer for a refused user carries no lot and no records."""
+		answer = {"doctype": self.DOCTYPE, "name": "COA-1", "kind": "withdrawal", "action": "Cancel"}
+		out = self.form(dict(answer, not_allowed=SENTENCE), action="Cancel", press="primary", typed=REASON)
+		self.assertEqual((out["dialogs"], len(out["calls"]), len(out["messages"])), ([], 1, 1))
+		self.assertEqual(out["messages"][0]["title"], "Not permitted")
 
 	def test_a_user_who_may_gets_the_reason_dialog_as_before(self):
 		for value in (None, ""):
