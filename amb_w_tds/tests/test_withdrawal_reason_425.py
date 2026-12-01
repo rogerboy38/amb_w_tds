@@ -614,8 +614,16 @@ class TestTheCallThatCarriesTheReason(unittest.TestCase):
 		with Endpoint(stored("COA AMB", "Certificate Shared", docstatus=1)) as e:
 			seen = []
 			e.doc.cancel.side_effect = lambda: seen.append(rules.withdrawal_reason(e.doc))
+			e.doc.db_set = mock.Mock()
 			self.assertIs(api.withdraw("COA AMB", "COA-1", None, REASON), e.doc)
+			# the cancelled certificate reads Cancelled, as after the workflow's own Cancel, not "Certificate Shared"
+			e.doc.db_set.assert_called_once_with("workflow_state_1", "Cancelled", update_modified=False)
 		self.assertEqual((seen, e.applied), ([REASON], []))
+
+	def test_the_cancelled_state_is_the_workflows_one_state_at_docstatus_2(self):
+		with Endpoint(stored("COA AMB", "Certificate Shared", docstatus=1)):
+			self.assertEqual(api.cancelled_state("COA AMB"), "Cancelled")
+			self.assertIsNone(api.cancelled_state("COA AMB2"))  # its workflow has no cancelled state
 
 	def test_the_reason_is_taken_away_when_the_action_fails(self):
 		with Endpoint(stored("COA AMB2", "Approved")) as e:

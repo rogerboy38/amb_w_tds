@@ -972,7 +972,7 @@ def refuse_discard(doc):
 	if state in DISCARD_REFUSED_CHAIN_STATES:
 		frappe.throw(
 			_(
-				"{0} {1} is {2}: it cannot be discarded while it is in the approval chain. Take it back to Draft by its workflow first."
+				"{0} {1} is {2}: it cannot be discarded while it is in the approval chain. Take it back to Draft by its workflow first (from Pending Supervisor: Return for correction; a Validated certificate goes on to Pending Supervisor first)."
 			).format(_(doc.doctype), doc.name or "", _(state)),
 			title=_("Certificate in review"),
 		)

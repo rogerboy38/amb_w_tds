@@ -26,6 +26,7 @@
 ### Item F (13.12.31): the guest page escapes what it prints
 - `/cv` is open to guests and the framework's templates do not escape by themselves. The number printed by the "withdrawn" block, and the number and the product name printed by the other blocks, are now escaped. The line of the "released" block that names a fixed approver is not changed (not in this task).
 - Tests: `tests/test_qr_lookup_425.py`.
+- **Item D, from the scratch-site run:** `release_preview.withdraw` without an action (a plain cancel of a shared customer certificate, with its reason) now also writes the workflow's cancelled state, so the cancelled certificate no longer reads "Certificate Shared"; who may cancel is unchanged. The Discard refusal of a certificate in the approval chain names the real way back (Return for correction from Pending Supervisor; a Validated certificate goes on first).
 
 ## 13.12.32 — 2026-11
 

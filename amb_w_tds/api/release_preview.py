@@ -57,6 +57,17 @@ def next_states(doc, action):
 	return found
 
 
+def cancelled_state(doctype):
+	"""The workflow's state at docstatus 2 when it has exactly one, else None."""
+	workflow = _workflow(doctype)
+	states = [
+		row.get("state")
+		for row in (workflow.get("states") if workflow else None) or []
+		if cint(row.get("doc_status")) == 2
+	]
+	return states[0] if len(set(states)) == 1 else None
+
+
 def withdraws(doc, action=None):
 	"""True when `action` on the stored certificate takes a release away from a lot (decision 442), by the same two
 	rules the server enforces: an Approved certificate (not submitted) that goes to another state without being
@@ -234,4 +245,12 @@ def withdraw(doctype, name, action=None, reason=None):
 
 			return apply_workflow(doc.as_dict(), action)
 		doc.cancel()
+		# the scratch-site run of TASKS-425: a plain cancel leaves the workflow state as it was ("Certificate Shared"
+		# on a cancelled certificate); the workflow's own Cancel writes its cancelled state. Without an action the
+		# same state is written here, when the workflow has exactly one state at docstatus 2. Who may cancel is not
+		# changed: the framework's cancel permission decided, above.
+		state = cancelled_state(doc.doctype)
+		field = rules.STATE_FIELD.get(doc.doctype)
+		if state and field and getattr(doc, field, None) != state:
+			doc.db_set(field, state, update_modified=False)
 		return doc

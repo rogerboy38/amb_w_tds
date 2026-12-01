@@ -106,7 +106,8 @@ class TestTheFrameworksDiscard(unittest.TestCase):
 					self.assertEqual(
 						refusal,
 						f"{doctype} COA-1 is {state}: it cannot be discarded while it is in the approval chain. "
-						"Take it back to Draft by its workflow first.",
+						"Take it back to Draft by its workflow first (from Pending Supervisor: Return for correction; "
+						"a Validated certificate goes on to Pending Supervisor first).",
 					)
 					self.assertEqual(writes, [])
 
