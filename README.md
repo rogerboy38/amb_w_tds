@@ -233,6 +233,7 @@ Phase F line.
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| 13.12.34 | 2026-12 | TASKS-426 items A, F, H.1: the public QR page says nothing about the approver; Quality Manager holds Cancel on COA AMB and a missing right is named before a reason is asked; the approval confirmation shows the product's name from the Item. Needs `bench migrate` (one permission row) |
 | 13.12.33 | 2026-11 | Fixes after the review of TASKS-425: an Approved certificate (and one in the approval chain) is not discarded; every grade row of the specification must be on the certificate; the withdrawal dialog keeps the typed reason at a refusal and a fault of the lot preview no longer stops the action; the guest page escapes what it prints; no migrate. |
 | 13.12.32 | 2026-11 | The grade mark of a certificate row is checked by the server at Review and at the final approval against the specification (TASKS-425, decision 448); no migrate. |
 | 13.12.31 | 2026-11 | Second round after the TEST rehearsal (TASKS-425): the QR scan shows the certificate in force (decision 435); the Work Order follows the lot; no Error Log at the cancel, no Rename / Delete in the menu of an Approved COA AMB2; a mandatory reason before a release is withdrawn (decisions 442, 446); a confirmation before the final approval (decision 447); no migrate. |

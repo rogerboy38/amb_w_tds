@@ -1,5 +1,26 @@
 # Changelog
 
+## 13.12.34 — 2026-12
+
+**One DocType permission row changed (COA AMB): `bench --site <site> migrate`.** No patch, no fixture record, no schema change. A backend restart (web + workers), `clear-cache`, and the assets (the two certificate form scripts and the Spanish translations changed). TASKS-426, items A, F and H.1; each is one commit. Item A (the public page) and item H.1 need no migrate and can be installed without the others.
+
+### Item A: the public QR page says nothing about the approver (decision 449)
+- The "released" block of `/cv` ended with a fixed approver line. It now ends at the status: the heading, the product's name, the certificate number and "Status: Released", then the note about the PDF. No name, no title and no role of whoever approved is printed, and the token lookup reads no such field.
+- No other block of the page named a person. The lines that name the company (the heading of the released block and the two lines of the "no matching certificate" block) are not ruled and are unchanged.
+- Tests: `tests/test_qr_lookup_425.py`.
+
+### Item F: who cancels a shared customer certificate (decision 455)
+- **Quality Manager holds Cancel on COA AMB** in the DocType's own permissions, so the workflow's "Cancel" (given to Quality Manager) and the permission agree. Nothing else of the three rows changed.
+- **What this reaches:** a site where COA AMB has no custom permission rows gets the right at migrate. **What it does not reach:** a site whose Role Permission Manager holds custom rows for COA AMB; they replace the DocType's rows there, and the app ships no custom row for COA AMB (one shipped row would, on a site without rows of its own, become the certificate's only permission). On such a site the right is given by hand in Role Permission Manager: role Quality Manager, level 0, Cancel.
+- **The reason stays mandatory** (decision 446): with the right, a cancel without a reason is refused as before.
+- **A missing right is named, not a bare permission error.** `release_preview.for_action` now answers, for an action that takes a release away, `not_allowed`: nothing, or one sentence that names the right the user lacks: the workflow's role ("... the workflow gives the action Cancel to the role Quality Manager, and your user does not hold it ...") or the permission of the certificate type ("... your user does not hold the Cancel permission on COA AMB, which this action needs ... A System Manager can give it to your role in Role Permission Manager."). The forms of COA AMB and COA AMB2 then show the sentence and open no reason dialog. `release_preview.withdraw` refuses with the same sentence, before a reason is judged. For the Reject of an Approved certificate the permission asked is Write.
+- It gives no right and takes none: the framework's own checks run as before.
+- Tests: `tests/test_who_cancels_shared_certificate_426.py`.
+
+### Item H.1: the approval confirmation shows the product's name
+- `release_preview.approval` answered `product_name` from the certificate's own `item_name`, a copy fetched from its specification, which is empty where the specification carries none; the confirmation then showed the code only. The name is now read from the Item of the certificate's product (`Item.item_name`); the certificate's copy is used only when the Item gives none. The forms print "Product: code (name)" as before.
+- Tests: `tests/test_final_approval_confirmation_425.py`.
+
 ## 13.12.33 — 2026-11
 
 **Code only; no DocType change, no patch, no fixture, no migrate.** A backend restart (web + workers), `bench --site <site> clear-cache`, and the assets (the two certificate form scripts changed). Fixes after the review of TASKS-425; each is one commit and names the item of 13.12.31 or 13.12.32 it belongs to. The fix of item G.1 needs 13.12.32; the others apply on 13.12.31 without it.
