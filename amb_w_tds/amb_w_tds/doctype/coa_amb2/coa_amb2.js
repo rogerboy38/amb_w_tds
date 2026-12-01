@@ -7,6 +7,7 @@ frappe.ui.form.on('COA AMB2', {
         apply_coa_filters(frm);
         show_coa_indicators(frm);
         show_lot_hold_line(frm);  // TASKS-414 Part B.2 (decision 401)
+        hide_rename_and_delete_when_approved(frm);  // TASKS-425 item G.4 (decision 448)
         
         // ============================================================
         // 117A FIX: Ensure save button is always visible and enabled
@@ -461,5 +462,26 @@ function show_lot_hold_line(frm) {
             }
             frm.dashboard.set_headline_alert(text + " " + tail, "orange");
         },
+    });
+}
+
+// TASKS-425 item G.4 (decision 448): an Approved internal certificate cannot be renamed or deleted (the server
+// refuses both: `ApprovedLock.before_rename`, `ApprovedLock.on_trash`), so the form's menu does not offer them. Only
+// the two menu entries are taken out, on each refresh; the framework builds the menu again on the next refresh, so
+// they are back once the certificate is rejected to Draft. The server's refusal stays the rule: a rename or a delete
+// asked another way (the list view, the title's pencil, a keyboard shortcut, the API) is still refused there.
+function hide_rename_and_delete_when_approved(frm) {
+    if (frm.doc.__islocal || cint(frm.doc.docstatus) !== 0 || frm.doc.workflow_state !== 'Approved') {
+        return;
+    }
+    if (!frm.page || !frm.page.menu) {
+        return;
+    }
+    const hidden = [__('Rename'), __('Delete')];
+    frm.page.menu.find('li').each(function() {
+        const label = ($(this).find('.menu-item-label').text() || '').trim();
+        if (hidden.includes(label)) {
+            $(this).remove();
+        }
     });
 }

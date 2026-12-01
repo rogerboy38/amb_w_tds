@@ -415,7 +415,8 @@ class TestRejectAndCancelWithdraw(unittest.TestCase):
 	def test_the_cancel_of_a_shared_coa_amb_calls_withdraw(self):
 		d, fake = self.cancel()
 		fake.withdrawn.assert_called_once_with("COA AMB", "COA-1", "LOTE-1", standing=[])
-		d.revert_product_quality_status.assert_called_once_with()
+		# TASKS-425 item G.4 (decision 448): the cancel no longer runs the step that wrote an Error Log
+		d.revert_product_quality_status.assert_not_called()
 		standing = [
 			dict(
 				doctype="COA AMB2",

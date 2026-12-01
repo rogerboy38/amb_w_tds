@@ -142,7 +142,11 @@ class COAAMB(ApprovedLock, Document):
         # TASKS-384 B3: no "COA Cancelled" is written to the lot any more (it is not a lot status); the release is
         # taken back through amb_w_spc, and the lot shows what another standing certificate says, else Pending.
         certificate_rules.withdraw_on_cancel(self)
-        self.revert_product_quality_status()
+        # TASKS-425 item G.4 (decision 448): `revert_product_quality_status` is no longer called at the cancel. It
+        # wrote an Error Log at every cancel: Item has no `last_coa_date`, `last_coa_result` or `last_coa_reference`
+        # column on any site, so its write failed and the failure was logged. The method stays below, as the two
+        # after-share steps do (decision 341); it returns with decision 299's task (the Item's last-certificate
+        # fields).
         frappe.msgprint(_("COA has been cancelled and batch status updated."), alert=True)
 
     def on_update_after_submit(self):
@@ -666,6 +670,8 @@ class COAAMB(ApprovedLock, Document):
         except Exception as e:
             frappe.log_error(title="COA AMB - Product Update", message=f"Error updating product quality status: {str(e)}")
 
+    # TASKS-425 item G.4 (decision 448): not called (the cancel no longer runs it); kept, it returns with decision
+    # 299's task (the Item's last-certificate fields).
     def revert_product_quality_status(self):
         """Revert product quality status on COA cancellation"""
         if not self.product_item:
