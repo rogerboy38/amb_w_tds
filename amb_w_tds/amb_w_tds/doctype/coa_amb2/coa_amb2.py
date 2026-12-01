@@ -217,6 +217,12 @@ class ApprovedLock:
                 title=_("Approved certificate"),
             )
 
+    def before_discard(self):
+        """Review of TASKS-425 item D: the framework's Discard sets docstatus 2 by `db_set` and runs no validate and
+        no cancel hook; this is the one event it runs before the write. An Approved certificate, and one in the
+        approval chain, is not discarded (`certificate_rules.refuse_discard`, judged on the stored state)."""
+        certificate_rules.refuse_discard(self)
+
 
 class COAAMB2(ApprovedLock, Document):
     """

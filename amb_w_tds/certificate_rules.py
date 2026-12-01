@@ -942,6 +942,42 @@ def refuse_draft_in_submitted_state(doc):
 		)
 
 
+# Review of TASKS-425 item D: the framework's Discard (`Document.discard`, also `frappe.desk.form.save.discard`) sets
+# docstatus 2 by `db_set` on a docstatus-0 document and runs `before_discard` and `on_discard` only: no
+# `before_validate`, no `validate`, no `on_update`, no cancel hook. An Approved certificate is at docstatus 0 on both
+# types, so without a refusal here anyone with write could discard it: no reason, the lot's release not withdrawn,
+# the Approved lock not asked, and the certificate then deletable.
+# THE RULE: a Discard is refused while the STORED certificate, at docstatus 0, is Approved (a release is at stake) or
+# in a state of the approval chain (a Review or Quality's approval is at stake; the workflow's own way back to Draft
+# is role-checked, the Discard is not). In any other stored state (Draft, no state, and the two states no
+# transition enters) the Discard is the framework's way to drop a draft and passes.
+DISCARD_REFUSED_CHAIN_STATES = ("Validated", "Pending Supervisor")
+
+
+def refuse_discard(doc):
+	"""`before_discard` of both certificates (`ApprovedLock`). The state is read from the database: the framework's
+	whitelisted `discard` can be run on a document as the caller sent it."""
+	field = STATE_FIELD[doc.doctype]
+	stored = frappe.db.get_value(doc.doctype, doc.name, [field, "docstatus"], as_dict=True)
+	if not stored or cint(stored.get("docstatus")) != 0:
+		return  # no stored draft: the framework's own refusals speak
+	state = stored.get(field)
+	if state == APPROVED:
+		frappe.throw(
+			_(
+				"{0} {1} is Approved: it cannot be discarded. A Quality Manager must Reject it to Draft first, with a reason."
+			).format(_(doc.doctype), doc.name or ""),
+			title=_("Approved certificate"),
+		)
+	if state in DISCARD_REFUSED_CHAIN_STATES:
+		frappe.throw(
+			_(
+				"{0} {1} is {2}: it cannot be discarded while it is in the approval chain. Take it back to Draft by its workflow first."
+			).format(_(doc.doctype), doc.name or "", _(state)),
+			title=_("Certificate in review"),
+		)
+
+
 def lot_records(lot):
 	"""TASKS-387 (decision 323): the lot record and every record below it, read level by level through
 	`parent_batch_amb` (at most `LOT_LEVELS_BELOW` levels below; a record met twice is not read again, so a loop in

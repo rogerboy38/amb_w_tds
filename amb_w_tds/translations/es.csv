@@ -59,3 +59,7 @@
 "(none linked)","(ninguna vinculada)",""
 "{0} ({1})","{0} ({1})",""
 "Grade row","Fila de calificación",""
+"{0} {1} is Approved: it cannot be discarded. A Quality Manager must Reject it to Draft first, with a reason.","{0} {1} está Aprobado: no se puede descartar. Un Gerente de Calidad debe rechazarlo a Borrador primero, con un motivo.",""
+"{0} {1} is {2}: it cannot be discarded while it is in the approval chain. Take it back to Draft by its workflow first.","{0} {1} está en {2}: no se puede descartar mientras está en la cadena de aprobación. Regréselo a Borrador por su flujo de trabajo primero.",""
+"Certificate in review","Certificado en revisión",""
+"Approved certificate","Certificado aprobado",""
