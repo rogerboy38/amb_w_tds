@@ -21,6 +21,14 @@
 - `release_preview.approval` answered `product_name` from the certificate's own `item_name`, a copy fetched from its specification, which is empty where the specification carries none; the confirmation then showed the code only. The name is now read from the Item of the certificate's product (`Item.item_name`); the certificate's copy is used only when the Item gives none. The forms print "Product: code (name)" as before.
 - Tests: `tests/test_final_approval_confirmation_425.py`.
 
+### Fixes after the review of TASKS-426 (no version change)
+Code and tests only: no DocType change, no patch, no fixture; the install steps of 13.12.34 above are unchanged. Three commits (item F, the plain cancel, the page's tests).
+- **Item F, a cancel needs Write and then Cancel.** The framework's cancel is a save: it asks Write first, then Cancel. `release_preview.not_allowed` asked Cancel only, so a user with Cancel and without Write saw the reason dialog, typed a reason and was then refused by the framework's own message. It now asks both, in the framework's order, for the workflow's Cancel and for a plain cancel, and names the first one missing. The Reject of an Approved certificate asks Write, as before.
+- **Item F, the right is judged before the lot preview.** For a user who is refused, `for_action` answers the certificate's type and name, the kind, the action and the sentence; the lot app's preview is not run and no lot record is listed.
+- **Item F, the thrown sentence is escaped** in `release_preview.withdraw` (the forms escape the answer of `for_action` themselves).
+- **The plain cancel (13.12.33, `withdraw` without an action) sets the workflow's cancelled state before the cancel**, not by a second write after it: the cancel's own update writes the state, the cancel's Version shows it beside the docstatus, and a "Workflow" comment with the state follows, as after the workflow's own Cancel. Nothing is set where the workflow has several cancelled states or none, where the state is already right, or where the certificate type has no state field. Who may cancel is not changed: a plain cancel still asks no workflow role (not ruled).
+- **Tests added:** a System Manager alone is told the workflow's role by `for_action` (Cancel, and the Reject on both types); the three permission rows of COA AMB compared whole; the role matched for the stored state only; the order of the plain cancel; all the text of each block of `/cv`.
+
 ### The withdrawn page names no issuer by name (TASKS-425 item F, after its scratch-site run)
 - The "withdrawn" block of `/cv` ends with "Ask the issuer for the certificate in force." The earlier sentence named the company there. This change was made after 13.12.33 and had no changelog line and no test until now.
 - Tests: `tests/test_qr_lookup_425.py` now compares all the text of each of the page's four blocks (released, withdrawn, not yet released, no match), tags taken out.
