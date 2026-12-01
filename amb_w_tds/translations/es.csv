@@ -64,3 +64,4 @@
 "Certificate in review","Certificado en revisión",""
 "Approved certificate","Certificado aprobado",""
 "a grade row of the specification is not on the certificate: {0}","una fila de calificación de la especificación no está en el certificado: {0}",""
+"The reason has {0} characters; at most {1} fit. Shorten the reason.","El motivo tiene {0} caracteres; caben {1} como máximo. Acorte el motivo.",""

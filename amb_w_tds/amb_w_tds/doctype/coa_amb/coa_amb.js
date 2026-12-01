@@ -565,13 +565,21 @@ function withdrawal_lines(doctype, name, action, preview) {
     return lines;
 }
 
+// The longest reason the server takes (`certificate_rules.WITHDRAWAL_REASON_MAX`; it refuses a longer one, it does
+// not cut it). A Small Text does not stop the typing at its `length`, so the dialog also says it before sending.
+const WITHDRAWAL_REASON_MAX = 500;
+
+// Review of TASKS-425 item D: the dialog is closed only when the server has carried the withdrawal out. When the
+// server refuses (or cannot be reached) the dialog stays open with the reason as typed, and its button is given
+// back. The page's freeze is the call's own (`freeze: true`): the framework sets and lifts it once per call,
+// whether the call succeeds or fails.
 function ask_withdrawal_reason(frm, action, preview) {
     const lines = withdrawal_lines(frm.doctype, frm.doc.name, action, preview);
     const d = new frappe.ui.Dialog({
         title: __('Withdraw the release'),
         fields: [
             { fieldtype: 'HTML', fieldname: 'what', options: lines.map((line) => '<p>' + line + '</p>').join('') },
-            { fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason for the withdrawal'), reqd: 1 },
+            { fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason for the withdrawal'), reqd: 1, length: WITHDRAWAL_REASON_MAX },
         ],
         primary_action_label: __(action),
         primary_action: (values) => {
@@ -580,12 +588,23 @@ function ask_withdrawal_reason(frm, action, preview) {
                 frappe.msgprint(__('A reason is required.'));
                 return;
             }
-            d.hide();
+            // counted as the server keeps it: one line, the white space inside it collapsed
+            const kept = reason.replace(/\s+/g, ' ');
+            if (kept.length > WITHDRAWAL_REASON_MAX) {
+                frappe.msgprint(__('The reason has {0} characters; at most {1} fit. Shorten the reason.', [kept.length, WITHDRAWAL_REASON_MAX]));
+                return;
+            }
+            d.disable_primary_action();
             frappe.call({
                 method: 'amb_w_tds.api.release_preview.withdraw',
                 args: { doctype: frm.doctype, name: frm.doc.name, action: action, reason: reason },
                 freeze: true,
-                callback: () => frm.reload_doc(),
+                callback: () => {
+                    d.hide();
+                    frm.reload_doc();
+                },
+                // refused, or not reached: the dialog stays, with the reason as typed
+                error: () => d.enable_primary_action(),
             });
         },
         secondary_action_label: __('Do not withdraw'),

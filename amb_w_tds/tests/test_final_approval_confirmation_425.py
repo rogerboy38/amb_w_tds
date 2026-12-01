@@ -174,6 +174,28 @@ class TestWhatTheConfirmationIsTold(unittest.TestCase):
 		answer, e = self.ask(preview=frappe.ValidationError("Lot record LOT-1 is a container"))
 		self.assertEqual((answer["refused"], answer["becomes"]), ("Lot record LOT-1 is a container", None))
 
+	def test_any_other_fault_of_the_lot_apps_preview_is_logged_and_the_confirmation_is_still_asked(self):
+		"""Review of items D and E: such a fault used to stop every final approval from the form."""
+		for fault in (KeyError("level"), TypeError("unsupported operand"), frappe.PermissionError("no read")):
+			for doctype in item_d.BOTH:
+				with self.subTest(fault=type(fault).__name__, doctype=doctype):
+					answer, e = self.ask(doctype, preview=fault)
+					self.assertEqual(
+						(
+							answer["kind"],
+							answer["available"],
+							answer["refused"],
+							answer["becomes"],
+							answer["by_result"],
+						),
+						("approval", False, None, None, "Passed"),
+					)
+					self.assertEqual((answer["product"], answer["lot"]), ("ITEM-1", "LOT-1"))
+					e.fake.log_error.assert_called_once()
+					logged = e.fake.log_error.call_args.kwargs
+					self.assertEqual(logged["title"], api.PREVIEW_FAULT_TITLE)
+					self.assertIn("preview_approval", logged["message"])
+
 	def test_a_lot_app_without_the_preview_is_said_with_what_the_result_alone_maps_to(self):
 		for result, status in (("Pass", "Passed"), ("Fail", "Failed"), ("Partial", "Hold")):
 			with self.subTest(result=result):

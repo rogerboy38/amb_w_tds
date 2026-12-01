@@ -396,6 +396,8 @@ class Endpoint:
 			throw=_throw,
 			ValidationError=frappe.ValidationError,
 			clear_last_message=mock.Mock(),
+			log_error=mock.Mock(),
+			get_traceback=lambda: "the traceback",
 			whitelist=frappe.whitelist,
 		)
 		self.patches = [
@@ -497,6 +499,64 @@ class TestWhatTheDialogIsTold(unittest.TestCase):
 			("Lot record LOT-1 does not exist", True, []),
 		)
 
+	def test_any_other_fault_of_the_lot_apps_preview_is_logged_and_answered_as_no_preview(self):
+		"""Review of items D and E: only a ValidationError was caught, so any other fault of the preview stopped
+		every Reject from the form. The dialog is now told that there is no preview; it still asks the reason."""
+		for fault in (
+			KeyError("level"),
+			TypeError("unsupported operand"),
+			AttributeError("no such attribute"),
+			frappe.PermissionError("no read"),
+			RuntimeError("a fault"),
+		):
+			for doctype in BOTH:
+				with (
+					self.subTest(fault=type(fault).__name__, doctype=doctype),
+					Endpoint(stored(doctype, "Approved"), preview=fault) as e,
+				):
+					answer = api.for_action(doctype, "COA-1", "Reject")
+					self.assertEqual(
+						(
+							answer["kind"],
+							answer["available"],
+							answer["refused"],
+							answer["records"],
+							answer["lot"],
+						),
+						("withdrawal", False, None, [], "LOT-1"),
+					)
+					e.fake.log_error.assert_called_once()
+					logged = e.fake.log_error.call_args.kwargs
+					self.assertEqual(logged["title"], "Certificate release preview failed")
+					self.assertIn("preview_withdrawal", logged["message"])
+					self.assertIn("COA-1", logged["message"])
+					self.assertIn("the traceback", logged["message"])
+					e.fake.clear_last_message.assert_not_called()
+		self.assertEqual(api.PREVIEW_FAULT_TITLE, "Certificate release preview failed")
+
+	def test_a_refusal_and_a_good_preview_write_no_error_log(self):
+		with Endpoint(stored("COA AMB2", "Approved"), preview=frappe.ValidationError("refused")) as e:
+			api.for_action("COA AMB2", "COA-1", "Reject")
+			e.fake.log_error.assert_not_called()
+		with Endpoint(stored("COA AMB2", "Approved")) as e:
+			api.for_action("COA AMB2", "COA-1", "Reject")
+			e.fake.log_error.assert_not_called()
+
+	def test_a_fault_of_the_preview_does_not_weaken_the_servers_refusal(self):
+		"""The preview is a read for the prompt. The call that carries the action out still refuses without a
+		reason, and the rule that refuses is not reached through the preview at all."""
+		with Endpoint(stored("COA AMB2", "Approved"), preview=KeyError("level")) as e:
+			for reason in (None, "", "   "):
+				with self.assertRaises(frappe.ValidationError) as refused:
+					api.withdraw("COA AMB2", "COA-1", "Reject", reason)
+				self.assertIn("A reason is required", str(refused.exception))
+			self.assertEqual(e.applied, [])
+		for fn in (rules.refuse_withdrawal_without_reason, rules.refuse_leaving_approved_without_reason):
+			source = inspect.getsource(fn)
+			self.assertNotIn("preview", source)
+			self.assertNotIn("except", source)
+		self.assertNotIn("_lot_preview", inspect.getsource(api.withdraw))
+
 	def test_an_action_that_is_no_withdrawal_asks_nothing(self):
 		with Endpoint(stored("COA AMB2", "Pending Supervisor")) as e:
 			for action in ("Reject", "Return for correction"):
@@ -579,7 +639,7 @@ class TestTheCallThatCarriesTheReason(unittest.TestCase):
 RUNNER = r"""
 const fs = require("fs"), vm = require("vm");
 const cfg = JSON.parse(process.argv[1]);
-const out = { calls: [], dialogs: [], resolved: false, unfreeze: 0, reloads: 0, messages: [], errors: [], selected: "unset" };
+const out = { calls: [], dialogs: [], resolved: false, unfreeze: 0, freeze: 0, reloads: 0, messages: [], errors: [], selected: "unset", primary: [], order: [] };
 const handlers = {};
 const loose = () => new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => "" : loose()), apply: () => loose() });
 const escape_html = (txt) => (!txt ? "" : String(txt).replace(/[&<>"'`=]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "`": "&#x60;", "=": "&#x3D;" }[c])));
@@ -587,15 +647,23 @@ class Dialog {
   constructor(opts) { this.opts = opts; this.shown = false; this.hidden = false; out.dialogs.push({ title: opts.title, fields: opts.fields, primary: opts.primary_action_label, secondary: opts.secondary_action_label }); Dialog.last = this; }
   show() { this.shown = true; }
   hide() { this.hidden = true; }
+  disable_primary_action() { out.primary.push("disabled"); }
+  enable_primary_action() { out.primary.push("enabled"); }
 }
 const frappe = {
   ui: { form: { on(doctype, h) { handlers[doctype] = Object.assign(handlers[doctype] || {}, h); } }, Dialog },
   call(opts) {
     out.calls.push({ method: opts.method, args: opts.args, freeze: opts.freeze === true });
     if (opts.method.endsWith(".for_action")) { if (cfg.fail) { opts.error && opts.error(); } else { opts.callback({ message: cfg.preview }); } return; }
-    if (opts.method.endsWith(".withdraw")) { opts.callback && opts.callback({ message: {} }); return; }
+    if (opts.method.endsWith(".withdraw")) {
+      // as the framework's request: the call's own freeze is set, then lifted whatever the answer
+      if (opts.freeze) frappe.dom.freeze();
+      if (cfg.refuse) { opts.error && opts.error({ exc_type: "ValidationError" }); } else { opts.callback && opts.callback({ message: {} }); }
+      if (opts.freeze) frappe.dom.unfreeze();
+      return;
+    }
   },
-  dom: { unfreeze() { out.unfreeze += 1; }, freeze() {} },
+  dom: { unfreeze() { out.unfreeze += 1; }, freeze() { out.freeze += 1; } },
   msgprint(m) { out.messages.push(m); },
   utils: { escape_html },
   db: loose(), model: loose(), provide() {}, require() {}, realtime: loose(), listview_settings: {},
@@ -604,7 +672,7 @@ const ctx = { frappe, __: (s, a) => (a ? s.replace(/\{(\d)\}/g, (m, i) => a[i]) 
               $: loose(), cur_frm: null, setTimeout() {}, setInterval() {}, window: {}, document: loose(), flt: Number, cint: Number, Promise };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx);
-const frm = { doctype: cfg.doctype, doc: { name: cfg.name }, selected_workflow_action: cfg.action, reload_doc() { out.reloads += 1; } };
+const frm = { doctype: cfg.doctype, doc: { name: cfg.name }, selected_workflow_action: cfg.action, reload_doc() { out.reloads += 1; out.order.push("reload:" + (Dialog.last && Dialog.last.hidden ? "hidden" : "open")); } };
 (async () => {
   try {
     const p = handlers[cfg.doctype].before_workflow_action(frm);
@@ -789,7 +857,45 @@ class FormBase:
 					},
 				)
 				self.assertEqual((out["hidden"], out["reloads"], out["resolved"]), (True, 1, False))
+				# closed on the server's answer, before the form is read again; the button is not pressed twice
+				self.assertEqual((out["order"], out["primary"]), (["reload:hidden"], ["disabled"]))
+				# the page's freeze: the one the form lifted when the dialog opened, and the call's own pair
+				self.assertEqual((out["freeze"], out["unfreeze"]), (1, 2))
 				self.assertNotIn("frappe.model.workflow.apply_workflow", [c["method"] for c in out["calls"]])
+
+	def test_when_the_server_refuses_the_dialog_stays_with_the_reason_as_typed(self):
+		"""Review of item D: the dialog was closed before the call, so a refusal lost the typed reason."""
+		out = self.form(self.withdrawal(), press="primary", typed=REASON, refuse=True)
+		self.assertEqual(out["calls"][1]["method"], "amb_w_tds.api.release_preview.withdraw")
+		self.assertEqual((out["hidden"], out["reloads"], out["shown"]), (False, 0, True))
+		self.assertEqual(out["primary"], ["disabled", "enabled"])  # the button is given back
+		self.assertEqual((out["freeze"], out["unfreeze"]), (1, 2))  # as on success: nothing left frozen
+		# the reason is the dialog's own field; nothing of the form script writes to it or clears it
+		with open(
+			os.path.join(PKG, "amb_w_tds", "doctype", self.FOLDER, self.FOLDER + ".js"), encoding="utf-8"
+		) as f:
+			text = f.read()
+		block = text[text.index("function ask_withdrawal_reason(") :]
+		block = block[: block.index("\n}\n")]
+		self.assertEqual(block.count("d.hide()"), 2)  # on success, and "Do not withdraw"
+		for word in ("set_value", "clear(", "set_values"):
+			self.assertNotIn(word, block, word)
+
+	def test_the_reason_field_carries_the_servers_limit_and_a_longer_one_is_not_sent(self):
+		out = self.form(self.withdrawal())
+		self.assertEqual(out["dialogs"][0]["fields"][1]["length"], rules.WITHDRAWAL_REASON_MAX)
+		self.assertEqual(rules.WITHDRAWAL_REASON_MAX, 500)
+		out = self.form(self.withdrawal(), press="primary", typed="x" * 501)
+		self.assertEqual(len(out["calls"]), 1)
+		self.assertEqual(
+			out["messages"], ["The reason has 501 characters; at most 500 fit. Shorten the reason."]
+		)
+		self.assertEqual((out["hidden"], out["primary"]), (False, []))
+		# counted as the server keeps it (white space collapsed): 500 characters with runs of spaces are sent
+		spaced = "x" * 250 + "     " + "y" * 249
+		out = self.form(self.withdrawal(), press="primary", typed=spaced)
+		self.assertEqual(len(out["calls"]), 2)
+		self.assertEqual(len(rules.clean_reason(spaced)), 500)
 
 	def test_do_not_withdraw_runs_nothing(self):
 		out = self.form(self.withdrawal(), press="secondary")

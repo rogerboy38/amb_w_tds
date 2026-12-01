@@ -74,9 +74,22 @@ def withdraws(doc, action=None):
 	return False
 
 
+# Review of TASKS-425 items D and E: the title of the Error Log written when the lot app's preview fails with
+# anything but a refusal. Stable, so the faults can be found and counted.
+PREVIEW_FAULT_TITLE = "Certificate release preview failed"
+
+
 def _lot_preview(function, *args, **kwargs):
 	"""-> {"available", "preview", "refused"}: what the lot app's preview answers; or `refused`, its message, when
-	it refuses what the real call would refuse; or `available` False when the lot app or the function is not there."""
+	it refuses what the real call would refuse; or `available` False when the lot app or the function is not there,
+	and when the preview fails with any other fault.
+
+	Such a fault (a programming error or a data fault in the lot app's preview) is logged under
+	`PREVIEW_FAULT_TITLE` and answered as "no preview": the dialog then says that the records cannot be listed and
+	still asks the reason, or the confirmation. A preview is a read for a prompt; were its fault raised, no final
+	approval and no Reject could be started from the form at all. Nothing of the server's rules is touched by
+	this: the action itself runs the real call, which refuses what it refuses (a withdrawal without a reason
+	included)."""
 	found, _why, _absent = rules._find_spc(function)
 	if found is None:
 		return {"available": False, "preview": {}, "refused": None}
@@ -86,6 +99,12 @@ def _lot_preview(function, *args, **kwargs):
 		# the refusal is shown in the dialog, not as a message of its own
 		frappe.clear_last_message()
 		return {"available": True, "preview": {}, "refused": str(e)}
+	except Exception:
+		frappe.log_error(
+			title=PREVIEW_FAULT_TITLE,
+			message=f"{function}{args!r}\n{frappe.get_traceback()}",
+		)
+		return {"available": False, "preview": {}, "refused": None}
 
 
 NO_LOT = {"available": True, "preview": {}, "refused": None}
