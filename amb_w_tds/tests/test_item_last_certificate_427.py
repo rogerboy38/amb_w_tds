@@ -373,7 +373,12 @@ class TestNothingIsDoneAtADelete(unittest.TestCase):
 		self.assertEqual(site.items["ITEM-1"], EMPTY)
 		# and the module and the hooks carry no delete event
 		self.assertFalse(hasattr(last, "on_trash"))
-		self.assertNotIn("on_trash", importlib.import_module("amb_w_tds.hooks").doc_events["COA AMB"])
+		# TASKS-433 item C.6: the delete event that is registered since then is the rule "Sales may only share"; it
+		# reads the user and the workflow and touches no Item
+		self.assertEqual(
+			importlib.import_module("amb_w_tds.hooks").doc_events["COA AMB"].get("on_trash", []),
+			["amb_w_tds.sales_only_shares.refuse"],
+		)
 
 
 class TestNothingToWriteOn(unittest.TestCase):
@@ -430,7 +435,11 @@ class TestTheInternalCertificateWritesNothing(unittest.TestCase):
 		hooks = importlib.import_module("amb_w_tds.hooks")
 		for event in ("on_update", "on_cancel"):
 			path = f"amb_w_tds.item_last_certificate.{event}"
-			self.assertEqual(hooks.doc_events["COA AMB"][event][0], path)
+			# first of the steps that write; before it only a rule that refuses (TASKS-433 item C.6, at the cancel)
+			steps = [
+				p for p in hooks.doc_events["COA AMB"][event] if p != "amb_w_tds.sales_only_shares.refuse"
+			]
+			self.assertEqual(steps[0], path)
 			self.assertNotIn(path, hooks.doc_events["COA AMB2"].get(event, []))
 
 

@@ -277,6 +277,7 @@ MODULES = (
 	"coa_qr.py",
 	"certificate_posts.py",
 	"item_last_certificate.py",
+	"sales_only_shares.py",  # TASKS-433 item C.6: reads the Workflow record without asking a permission
 )
 CONTROLLER = os.path.join("amb_w_tds", "doctype", "coa_amb", "coa_amb.py")
 # whitelisted functions of the controller's module, called by a form and not by a document event

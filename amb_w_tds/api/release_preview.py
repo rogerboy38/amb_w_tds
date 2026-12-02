@@ -17,7 +17,7 @@ import frappe.permissions
 from frappe import _
 from frappe.utils import cint, escape_html
 
-from amb_w_tds import cancel_role
+from amb_w_tds import cancel_role, sales_only_shares
 from amb_w_tds import certificate_rules as rules
 
 WITHDRAWAL = "withdrawal"
@@ -126,6 +126,12 @@ def not_allowed(doc, action=None):
 	`check_docstatus_transition` asks Cancel). It gives no right and takes none: the framework's own checks run as
 	before (a transition's condition and the self-approval rule included, which are not judged here; the two
 	withdrawals of the shipped workflows carry neither)."""
+	# TASKS-433 item C.6 (decision 494): a user who may only share is told that rule first, whatever the action
+	only_shares = sales_only_shares.restricted(
+		frappe.session.user, frappe.get_roles(), _workflow(doc.doctype), doc.doctype
+	)
+	if only_shares:
+		return sales_only_shares.sentence(doc, only_shares, _)
 	cancels = not action
 	if action:
 		workflow = _workflow(doc.doctype)

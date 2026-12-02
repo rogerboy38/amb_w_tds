@@ -194,6 +194,7 @@ doc_events = {
             # TASKS-427 item B.7.2 (decision 471): a number fetched into a text field becomes its text also in a
             # save that skips `validate`, so no version line "from 1 to 1" is written when nothing changed
             "amb_w_tds.certificate_rules.keep_fetched_text_as_text",
+            "amb_w_tds.sales_only_shares.before_validate",  # TASKS-433 item C.6 (decision 494): only the share
         ],
         "on_submit": [
             "amb_w_tds.amb_w_tds.doctype.coa_amb.coa_amb.validate_css_on_submit",
@@ -212,12 +213,23 @@ doc_events = {
             "amb_w_tds.certificate_posts.on_update",
         ],
         "on_cancel": [
+            "amb_w_tds.sales_only_shares.refuse",  # TASKS-433 item C.6: judged again when validation is skipped
             "amb_w_tds.item_last_certificate.on_cancel",
             "amb_w_tds.certificate_posts.on_cancel",  # item B.6: the withdrawal's post
         ],
-        # No `on_trash` event (review of TASKS-427, finding 5): the controller's own `on_trash` refuses the delete of
-        # an Approved certificate before any doc event runs, a shared one cannot be deleted, a cancelled one was
-        # restored at its cancel, and a draft never was on its Item.
+        # No `on_trash` event for the Item's fields (review of TASKS-427, finding 5): the controller's own `on_trash`
+        # refuses the delete of an Approved certificate before any doc event runs, a shared one cannot be deleted, a
+        # cancelled one was restored at its cancel, and a draft never was on its Item.
+        # TASKS-433 item C.6 (decision 494): a user who holds Sales Manager or Marketing Manager and no role of
+        # another transition of the workflow may only share (`amb_w_tds.sales_only_shares`). The share itself is
+        # let through in `before_validate` above; every other event of a change refuses such a user.
+        "before_insert": ["amb_w_tds.sales_only_shares.refuse"],
+        "before_update_after_submit": ["amb_w_tds.sales_only_shares.refuse"],
+        "on_update_after_submit": ["amb_w_tds.sales_only_shares.refuse"],
+        "before_cancel": ["amb_w_tds.sales_only_shares.refuse"],
+        "on_trash": ["amb_w_tds.sales_only_shares.refuse"],
+        "before_discard": ["amb_w_tds.sales_only_shares.refuse"],
+        "before_rename": ["amb_w_tds.sales_only_shares.refuse"],
     },
     # TASKS-427: the internal certificate's own events (it had none here; its rules are in its controller).
     "COA AMB2": {

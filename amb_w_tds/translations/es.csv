@@ -87,3 +87,4 @@
 "Lot record {0}: quality status {1}, after the release by {2} was withdrawn. Withdrawn by the role {3}.","Registro de lote {0}: estado de calidad {1}, tras retirarse la liberación dada por {2}. Retirada por el rol {3}.",""
 "unknown","desconocido",""
 "a role outside the workflow","un rol fuera del flujo de trabajo",""
+"{0}: your user holds the role {1} and none of the roles that review or approve this certificate type, so it may only share an Approved certificate, exactly as it was approved. Nothing was changed.","{0}: su usuario tiene el rol {1} y ninguno de los roles que revisan o aprueban este tipo de certificado, por lo que solo puede compartir un certificado Aprobado, tal como fue aprobado. No se cambió nada.",""
