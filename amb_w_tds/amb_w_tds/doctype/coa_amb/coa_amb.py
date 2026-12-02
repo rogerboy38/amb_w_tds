@@ -963,7 +963,13 @@ def validate_css_on_submit(doc, method=None):
             continue
 
         for customer in customers:
-            css_records = frappe.db.get_list(
+            # TASKS-427 site defect 1: `frappe.get_all`, which does not ask the acting user's permission. This is
+            # the server's own validation of the share, not a listing shown to the user: with `frappe.db.get_list`
+            # a sharer who holds rights on COA AMB only (Sales Manager, Marketing Manager) was refused with
+            # "Insufficient Permission for Customer-Specific Specification", and a user restricted to some
+            # customers would have had the specifications of the others left out of the check. Same DocType,
+            # filters, fields and order; no limit in either call.
+            css_records = frappe.get_all(
                 'Customer-Specific Specification',
                 filters={
                     'parameter': param,
