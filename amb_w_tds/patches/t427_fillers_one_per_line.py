@@ -16,9 +16,10 @@ writes nothing.
 WHAT THE COUNT DOES NOT SEE (review of TASKS-427, finding 9; the patch prints it as `NOT_SEEN`): a value in which
 an id that has no "@" (such as "Administrator") is written together with another id, with nothing between them.
 Such a line holds at most one "@" and none of the separators, so it is not selected, not counted and not split,
-although `one_per_line` would split it. A count of 0 therefore says nothing about such values. Until one is
-corrected by hand, the share and the final approval still refuse each user whose id it contains
-(`certificate_rules.is_filler_of`).
+although `one_per_line` would split it. A count of 0 therefore says nothing about such values. Since TASKS-433
+item C.8 (decision 498) the rule no longer reads a user's id inside another word; the patch that follows this one,
+`t433_fillers_to_rows`, reads every stored value (not only the ones counted here), splits such a value against the
+site's users into one row per id, and names the certificate whose value it cannot split.
 
 HOW A VALUE IS SPLIT (`one_per_line`), never by guessing:
 
