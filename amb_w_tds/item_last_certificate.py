@@ -11,10 +11,14 @@ method, so after the lot was written, in the same transaction):
 - `on_update`, when the save takes the certificate to Approved (`certificate_rules.becomes_approved`, the final
   approval): the Item of the certificate (`product_item`) gets the certificate's approval date, its overall result
   and its name;
-- `on_update`, when the save takes an Approved certificate back (`leaves_approved`, the Reject), `on_cancel` (the
-  cancel of a shared certificate) and `on_trash` (an Approved certificate deleted): the Item gets the same three
-  values of the NEWEST OTHER certificate of that Item that is still approved (`approved_certificates`), or the
-  three fields are emptied when there is none.
+- `on_update`, when the save takes an Approved certificate back (`leaves_approved`, the Reject), and `on_cancel`
+  (the cancel of a shared certificate): the Item gets the same three values of the NEWEST OTHER certificate of
+  that Item that is still approved (`approved_certificates`), or the three fields are emptied when there is none.
+
+Nothing is done at a delete, because no certificate that is on its Item can be deleted: the controller's own
+`on_trash` (`ApprovedLock.on_trash`) refuses the delete of an Approved certificate, and it runs before any doc
+event; the framework refuses the delete of a submitted (shared) one; a cancelled one was restored at its cancel;
+a draft never was on its Item.
 
 "Approved" is: state Approved and not submitted, or state Certificate Shared and submitted (so not cancelled).
 "Newest" is the latest approval date (`approval_date`, the one stored fact about when a certificate was approved;
@@ -41,7 +45,7 @@ affected: it writes with `frappe.db.set_value`, which saves no Item and runs no 
 """
 
 import frappe
-from frappe.utils import cint, cstr, nowdate
+from frappe.utils import cstr, nowdate
 
 from amb_w_tds import certificate_rules as rules
 
@@ -136,13 +140,6 @@ def on_update(doc, method=None):
 
 def on_cancel(doc, method=None):
 	if doc.doctype == CERTIFICATE:
-		restore(doc)
-
-
-def on_trash(doc, method=None):
-	"""An Approved certificate that is deleted (a shared one cannot be; a cancelled one was restored at its
-	cancel; a draft never was on its Item)."""
-	if doc.doctype == CERTIFICATE and cint(doc.docstatus) == 0 and rules.state_of(doc) == rules.APPROVED:
 		restore(doc)
 
 

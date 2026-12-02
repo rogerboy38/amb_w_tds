@@ -204,7 +204,7 @@ doc_events = {
         ],
         # TASKS-427 item B.5 (decision 469): the Item's three last-certificate fields. After the controller's own
         # method (the lot is written first), in the same transaction: the final approval writes them; a Reject, a
-        # cancel or the deletion of an Approved certificate restores the newest other approved one, or empties them.
+        # cancel restores the newest other approved one, or empties them.
         "on_update": [
             "amb_w_tds.item_last_certificate.on_update",
             # TASKS-427 item B.6 (decision 470): a short post in Raven at each lot release and each withdrawal by a
@@ -215,7 +215,9 @@ doc_events = {
             "amb_w_tds.item_last_certificate.on_cancel",
             "amb_w_tds.certificate_posts.on_cancel",  # item B.6: the withdrawal's post
         ],
-        "on_trash": ["amb_w_tds.item_last_certificate.on_trash"],
+        # No `on_trash` event (review of TASKS-427, finding 5): the controller's own `on_trash` refuses the delete of
+        # an Approved certificate before any doc event runs, a shared one cannot be deleted, a cancelled one was
+        # restored at its cancel, and a draft never was on its Item.
     },
     # TASKS-427: the internal certificate's own events (it had none here; its rules are in its controller).
     "COA AMB2": {

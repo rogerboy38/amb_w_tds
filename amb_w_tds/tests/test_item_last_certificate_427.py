@@ -1,8 +1,7 @@
 """TASKS-427 item B.5 (decision 469), DB-free: the Item's three last-certificate fields.
 
-The final approval of a customer certificate (COA AMB) writes them on the certificate's Item; a Reject, a cancel or
-the deletion of an Approved certificate restores them from the newest other approved certificate of that Item, or
-empties them. The module is run as the framework runs it (its doc events, with the document) against a stand-in
+The final approval of a customer certificate (COA AMB) writes them on the certificate's Item; a Reject or a cancel
+restores them from the newest other approved certificate of that Item, or empties them. The module is run as the framework runs it (its doc events, with the document) against a stand-in
 site that holds Items and certificates in memory."""
 
 import csv
@@ -135,10 +134,6 @@ class Site:
 		before = dict(self.certificates[name])
 		self.certificates[name].update({STATE: "Cancelled", "docstatus": 2})
 		self.run("on_cancel", name, before)
-
-	def delete(self, name):
-		self.run("on_trash", name)
-		del self.certificates[name]
 
 
 def shown(name, date, result="Pass"):
@@ -336,21 +331,49 @@ class TestNewest(unittest.TestCase):
 		)
 
 
-class TestADeletedApprovedCertificate(unittest.TestCase):
-	def test_the_item_goes_back_to_the_one_before(self):
+class TestNothingIsDoneAtADelete(unittest.TestCase):
+	"""Review of TASKS-427, finding 5: there is no `on_trash` event, and none is needed."""
+
+	def test_the_controller_refuses_the_delete_of_the_only_certificate_a_delete_could_leave_on_its_item(self):
+		"""An Approved certificate (not submitted) is the only one that is on its Item and that the framework would
+		delete. The customer certificate's own `on_trash`, the first thing a delete runs, refuses it; every other
+		certificate that passes it is not on its Item."""
+		from amb_w_tds.amb_w_tds.doctype.coa_amb import coa_amb as amb
+		from amb_w_tds.amb_w_tds.doctype.coa_amb2 import coa_amb2 as amb2
+
+		def trash(state, docstatus):
+			d = type("D", (), {"doctype": "COA AMB", "name": "COA-2", "docstatus": docstatus})()
+			d.get = lambda key: state if key == STATE else None
+			with (
+				mock.patch.object(amb2, "_", lambda text: text),
+				mock.patch.object(amb2.frappe, "throw", side_effect=frappe.ValidationError) as throw,
+			):
+				try:
+					amb.COAAMB.on_trash(d)
+				except frappe.ValidationError:
+					return throw.call_args.args[0].format("COA-2", state)
+			return None
+
+		self.assertEqual(
+			trash(rules.APPROVED, 0),
+			"COA COA-2 is Approved: it cannot be deleted. A Quality Manager must Reject it to Draft first.",
+		)
 		site = Site()
 		site.approve("COA-1", "2026-11-20")
 		site.approve("COA-2", "2026-11-25")
-		site.delete("COA-2")
+		self.assertEqual(site.items["ITEM-1"]["last_coa_reference"], "COA-2")  # so it stays, and stays right
+		# what the controller lets through is not on its Item: back in Draft (the Reject restored the Item) ...
+		site.reject("COA-2")
+		self.assertIsNone(trash("Draft", 0))
 		self.assertEqual(site.items["ITEM-1"], shown("COA-1", "2026-11-20"))
-
-	def test_a_draft_that_is_deleted_reads_and_writes_nothing(self):
-		site = Site()
-		site.approve("COA-1", "2026-11-20")
-		site.store("COA-2", "Draft")
-		writes = list(site.writes)
-		site.delete("COA-2")
-		self.assertEqual((site.writes, site.queries), (writes, []))
+		# ... or cancelled (the cancel restored the Item)
+		site.share("COA-1")
+		site.cancel("COA-1")
+		self.assertIsNone(trash("Cancelled", 2))
+		self.assertEqual(site.items["ITEM-1"], EMPTY)
+		# and the module and the hooks carry no delete event
+		self.assertFalse(hasattr(last, "on_trash"))
+		self.assertNotIn("on_trash", importlib.import_module("amb_w_tds.hooks").doc_events["COA AMB"])
 
 
 class TestNothingToWriteOn(unittest.TestCase):
@@ -363,8 +386,6 @@ class TestNothingToWriteOn(unittest.TestCase):
 		site.cancel("COA-1")
 		site.store("COA-2", rules.APPROVED, item=item, date="2026-11-21")
 		site.reject("COA-2")
-		site.store("COA-3", rules.APPROVED, item=item, date="2026-11-22")
-		site.delete("COA-3")
 		self.assertEqual(site.writes, [])
 		site.log_error.assert_not_called()
 
@@ -400,14 +421,14 @@ class TestTheInternalCertificateWritesNothing(unittest.TestCase):
 		site = Site()
 		site.store("COA2-1", rules.APPROVED, date="2026-11-20")
 		before = dict(site.certificates["COA2-1"], **{STATE: "Pending Supervisor"})
-		for event in ("on_update", "on_cancel", "on_trash"):
+		for event in ("on_update", "on_cancel"):
 			site.run(event, "COA2-1", before, doctype="COA AMB2")
 		self.assertEqual((site.writes, site.queries), ([], []))
 		self.assertEqual(site.items["ITEM-1"], EMPTY)
 
 	def test_only_the_customer_certificate_is_hooked(self):
 		hooks = importlib.import_module("amb_w_tds.hooks")
-		for event in ("on_update", "on_cancel", "on_trash"):
+		for event in ("on_update", "on_cancel"):
 			path = f"amb_w_tds.item_last_certificate.{event}"
 			self.assertEqual(hooks.doc_events["COA AMB"][event][0], path)
 			self.assertNotIn(path, hooks.doc_events["COA AMB2"].get(event, []))
