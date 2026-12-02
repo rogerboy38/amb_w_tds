@@ -764,7 +764,7 @@ def _fetch_fields(doctype):
 TEXT_FIELD_TYPES = frozenset(("Data", "Small Text", "Text", "Long Text", "Link", "Select", "Read Only"))
 
 
-def keep_fetched_text_as_text(doc):
+def keep_fetched_text_as_text(doc, method=None):
 	"""TASKS-422 item D1, both certificates: "TDS Sequence number" (`tds_sequence`) is a Data field fetched from the
 	specification's `tds_sequence`, which is an Int. On every save of a draft the framework fetches it again and
 	writes the integer 1 over the stored text "1"; the two are not equal, so the version of that save recorded
@@ -772,7 +772,13 @@ def keep_fetched_text_as_text(doc):
 	compares the values as they are). Here, in `validate` (after the fetch, before the version is taken), a number in
 	a fetched text field becomes its text, which is what the database stores for it; the comparison then finds no
 	change. Every fetched text field of the certificate is covered, not that one by name; today it is the only one
-	whose source is a number. A value that is already text, an empty value and a check are left as they are."""
+	whose source is a number. A value that is already text, an empty value and a check are left as they are.
+
+	TASKS-427 item B.7.2 (decision 471): it also runs as a `before_validate` doc event of both certificates
+	(hooks.py). The framework fetches in every save at docstatus 0, before `before_validate`, and takes the version
+	after; `validate`, where this was called alone, is skipped when the caller asks for `ignore_validate`, and the
+	number then stayed on the document, so such a save still recorded "from 1 to 1". `before_validate` runs for
+	every save and insert. `method` is the event's name, given by the framework and not read."""
 	always, if_empty = _fetch_fields(doc.doctype)
 	for fieldname, df in {**always, **if_empty}.items():
 		if df.get("fieldtype") and df.get("fieldtype") not in TEXT_FIELD_TYPES:

@@ -186,6 +186,9 @@ doc_events = {
             "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_taking_rows_of_approved",
             # TASKS-427 item B.4 (decision 468): no result row without a parameter
             "amb_w_tds.result_rows.refuse_rows_without_parameter",
+            # TASKS-427 item B.7.2 (decision 471): a number fetched into a text field becomes its text also in a
+            # save that skips `validate`, so no version line "from 1 to 1" is written when nothing changed
+            "amb_w_tds.certificate_rules.keep_fetched_text_as_text",
         ],
         "on_submit": [
             "amb_w_tds.amb_w_tds.doctype.coa_amb.coa_amb.validate_css_on_submit",
@@ -214,6 +217,8 @@ doc_events = {
         "before_validate": [
             # item B.4 (decision 468): no result row without a parameter
             "amb_w_tds.result_rows.refuse_rows_without_parameter",
+            # item B.7.2 (decision 471): no version line "from 1 to 1" in a save that skips `validate`
+            "amb_w_tds.certificate_rules.keep_fetched_text_as_text",
         ],
         # item B.6 (decision 470): the lot release's and the withdrawal's post in Raven; never blocks
         "on_update": ["amb_w_tds.certificate_posts.on_update"],
