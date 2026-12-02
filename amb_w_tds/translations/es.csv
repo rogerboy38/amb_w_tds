@@ -71,3 +71,5 @@
 "{0} {1} cannot be shared by you: you entered or changed its results, its customers list, its lot, its product or its specification, so your user is on its list of fillers. A person who changed none of them shares it. Nothing was shared.","{0} {1}: usted no puede compartirlo: usted capturó o cambió sus resultados, su lista de clientes, su lote, su producto o su especificación, por lo que su usuario está en su lista de quienes lo llenaron. Lo comparte una persona que no cambió nada de eso. No se compartió nada.",""
 "Share refused","No se puede compartir",""
 "{0} {1}: cancelling or withdrawing a shared customer certificate needs the role {2}, and your user does not hold it. Nothing was changed.","{0} {1}: cancelar o retirar un certificado de cliente compartido requiere el rol {2}, y su usuario no lo tiene. No se cambió nada.",""
+"{0} {1} cannot be saved: result row(s) {2} have no parameter; choose a parameter for each, or delete the row.","{0} {1} no se puede guardar: la(s) fila(s) de resultados {2} no tienen parámetro; elija un parámetro para cada una, o elimine la fila.",""
+"Parameter missing","Falta el parámetro",""

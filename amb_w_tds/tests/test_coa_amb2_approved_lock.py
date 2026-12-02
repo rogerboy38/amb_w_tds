@@ -192,7 +192,9 @@ class TestRowsOfApproved(unittest.TestCase):
 		self.assertEqual(tables, ["COA Quality Test Parameter", "SPC Batch Parameter"])
 		# TASKS-384 B1: the result rows carry a second function after the lock (who filled); the lock stays first
 		filler = "amb_w_tds.certificate_rules.note_filler_of_row"
-		self.assertEqual(hooks.doc_events["COA Quality Test Parameter"], {"before_validate": [path, filler], "on_trash": [path, filler]})
+		# TASKS-427 item B.4: a third function at `before_validate` (a row needs its parameter), after the two
+		parameter = "amb_w_tds.result_rows.refuse_row_without_parameter"
+		self.assertEqual(hooks.doc_events["COA Quality Test Parameter"], {"before_validate": [path, filler, parameter], "on_trash": [path, filler]})
 		self.assertEqual(hooks.doc_events["SPC Batch Parameter"], {"before_validate": path, "on_trash": path})
 		self.assertEqual(sorted(mod.LOCKED_CHILD_DOCTYPES), tables)
 
@@ -247,8 +249,10 @@ class TestRowsTakenByAnotherDocument(unittest.TestCase):
 
 		hooks = importlib.import_module("amb_w_tds.hooks")
 		path = "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_taking_rows_of_approved"
-		for dt in ("COA AMB", "Batch AMB", "SPC Batch Record"):
+		for dt in ("Batch AMB", "SPC Batch Record"):
 			self.assertEqual(hooks.doc_events[dt]["before_validate"], path, dt)
+		# TASKS-427: COA AMB carries more functions at `before_validate`; this one stays the first
+		self.assertEqual(hooks.doc_events["COA AMB"]["before_validate"][0], path)
 
 
 class TestRenameOfApproved(unittest.TestCase):

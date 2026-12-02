@@ -71,6 +71,8 @@ doc_events = {
         "before_validate": [
             "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_row_of_approved",
             "amb_w_tds.certificate_rules.note_filler_of_row",
+            # TASKS-427 item B.4 (decision 468): a result row saved by itself needs its parameter
+            "amb_w_tds.result_rows.refuse_row_without_parameter",
         ],
         "on_trash": [
             "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_row_of_approved",
@@ -179,11 +181,22 @@ doc_events = {
     # TDS Settings.css_block_on_mismatch check (0 = warn-only default; 1 = block submit).
     "COA AMB": {
         # TASKS-365: COA AMB carries both child tables of COA AMB2; a save of it must not take a row of an Approved one
-        "before_validate": "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_taking_rows_of_approved",
+        "before_validate": [
+            "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_taking_rows_of_approved",
+            # TASKS-427 item B.4 (decision 468): no result row without a parameter
+            "amb_w_tds.result_rows.refuse_rows_without_parameter",
+        ],
         "on_submit": [
             "amb_w_tds.amb_w_tds.doctype.coa_amb.coa_amb.validate_css_on_submit",
             # P1.4 QR Phase-1: mint token + attach shared PDF (signature-guarded, never breaks submit)
             "amb_w_tds.coa_qr.on_coa_submit",
+        ],
+    },
+    # TASKS-427: the internal certificate's own events (it had none here; its rules are in its controller).
+    "COA AMB2": {
+        "before_validate": [
+            # item B.4 (decision 468): no result row without a parameter
+            "amb_w_tds.result_rows.refuse_rows_without_parameter",
         ],
     },
 }
