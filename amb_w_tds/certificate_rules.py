@@ -85,6 +85,8 @@ FILLER_ROW_DOCTYPE = "COA Filler"
 # words counts as a filler (`is_filler_of`), so that nobody on it becomes free to approve or share before, without
 # or despite the patch.
 FILLERS_FIELD = "fillers_since_draft"
+# What the `user` of a filler row holds: a Link, 140 characters (the framework's varchar length). No User's id is longer.
+USER_ID_LENGTH = 140
 
 # TASKS-387 (decision 321): what the certificate is FOR. A change of any of them in Draft or Validated is filling
 # (the changer becomes `filled_by`); in Pending Supervisor it is refused (the way back is "Return for correction");
@@ -404,7 +406,10 @@ def fillers_of_original(doc):
 	):
 		_with_filler_row(rows, row.get("user"), row.get("role"), row.get("filled_on"))
 	for user in (*filler_words(original.get(FILLERS_FIELD)), original.get("filled_by")):
-		_with_filler_row(rows, user)
+		# Review of TASKS-433, finding 5: a word longer than a Link holds cannot be a user id (ids run together in
+		# an old text); as a row it would stop the amendment's insert on its length. It names nobody; no row.
+		if len(cstr(user).strip()) <= USER_ID_LENGTH:
+			_with_filler_row(rows, user)
 	return rows
 
 

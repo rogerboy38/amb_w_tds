@@ -697,6 +697,22 @@ class TestAmendAndCopy(unittest.TestCase):
 					self.assertEqual(users_of(d), expected)
 					self.assertIsNone(d.__dict__[TEXT])
 
+	def test_a_word_of_the_originals_old_text_too_long_to_be_a_user_id_is_no_row(self):
+		"""Review of TASKS-433, finding 5: as a row it would stop the amendment's insert on the length of the
+		row's `user` (a Link holds 140 characters). It cannot be a User's id, so it names nobody: the amendment
+		goes on, with the other fillers of its original."""
+		self.assertEqual(rules.USER_ID_LENGTH, 140)
+		too_long, longest = "glued.ids." * 15, "g" * 140
+		self.assertEqual((len(too_long), len(longest)), (150, 140))
+		for doctype in BOTH:
+			with self.subTest(doctype=doctype):
+				d = amendment(doctype)
+				original = {"filled_by": B, "old_text": f"{A}\n{too_long}\n{longest}", "rows": []}
+				self.assertIsNone(insert(d, D, {"COA-0": original})[0])
+				self.assertEqual(users_of(d), [A, longest, B, D])
+				for r in d.fillers:
+					self.assertLessEqual(len(r.get("user")), 140)
+
 	def test_a_filler_of_the_original_cannot_approve_the_amendment(self):
 		for doctype in BOTH:
 			d = amendment(doctype, **{TABLE: []})

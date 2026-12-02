@@ -39,6 +39,12 @@ its separators are used here), against the site's users and never by guessing:
   the site's users do not cut in exactly one way). The rule no longer reads a user's id INSIDE another word
   (decision 498), so the users of such a piece are not refused by it until the certificate is corrected.
 
+A PIECE TOO LONG TO BE ONE USER ID (review of TASKS-433, finding 5): a row's `user` is a Link, which holds 140
+characters; a longer piece that is not cut into Users (ids run together that the site's users do not cut in exactly
+one way) cannot be the id of a User and would stop the migrate with a data-too-long error. Such a piece is NOT
+written as a row: it stays in the old text, which the rule still reads by whole words, and the certificate is named
+on its own line of the output. The other ids of that certificate are moved as usual.
+
 WHAT A ROW HOLDS: `user` as stored; `role` empty and `filled_on` empty (NULL): neither was recorded for a filler of
 before the table, and the certificate's own creation time is not when that user filled it. `docstatus` is the
 certificate's.
@@ -66,11 +72,14 @@ TABLE = "fillers"
 TEXT = "fillers_since_draft"
 LAST = "filled_by"
 NAME = "t433_fillers_to_rows"
+# What a Link holds (the framework's length of a varchar column): the longest a User's id can be.
+LINK_LENGTH = 140
 
 
 def ids_of(value, users):
-	"""-> (the ids of a stored text list, in their order, each once; the pieces of it that are no User of the site)."""
-	ids, unknown = [], []
+	"""-> (the ids of a stored text list, in their order, each once; the pieces of it that are no User of the site
+	and become a row as stored; the pieces too long to be a user id, which become no row)."""
+	ids, unknown, too_long = [], [], []
 	for piece in SEPARATORS.split(cstr(value)):
 		if not piece:
 			continue
@@ -80,10 +89,12 @@ def ids_of(value, users):
 		ways = cuts(piece, users)
 		if len(ways) == 1:
 			ids.extend(ways[0])
+		elif len(piece) > LINK_LENGTH:
+			too_long.append(piece)
 		else:
 			ids.append(piece)
 			unknown.append(piece)
-	return once(ids), unknown
+	return once(ids), unknown, too_long
 
 
 def once(ids):
@@ -126,7 +137,7 @@ def rows_of(doctype):
 
 
 def execute():
-	result = {"found": {}, "certificates": 0, "rows": 0, "no_user": [], "not_told_apart": []}
+	result = {"found": {}, "certificates": 0, "rows": 0, "no_user": [], "not_told_apart": [], "too_long": []}
 	if not frappe.db.table_exists(ROW, cached=False):
 		print(f"{NAME}: this site has no table of {ROW}; nothing read, nothing written")
 		return result
@@ -145,9 +156,11 @@ def execute():
 	for doctype, rows in found.items():
 		stored = rows_of(doctype) if rows else {}
 		for certificate in rows:
-			ids, unknown = ids_of(certificate.get(TEXT), users)
+			ids, unknown, too_long = ids_of(certificate.get(TEXT), users)
 			last = cstr(certificate.get(LAST)).strip()
-			if last:
+			if len(last) > LINK_LENGTH:  # cannot be stored in that column; never a row
+				too_long.append(last)
+			elif last:
 				ids = once([*ids, last])
 				if last.casefold() not in known:
 					unknown.append(last)
@@ -156,6 +169,8 @@ def execute():
 				result["not_told_apart"].append(label)
 			if any(piece.count("@") <= 1 for piece in unknown):
 				result["no_user"].append(label)
+			if too_long:
+				result["too_long"].append(label)
 			have = stored.get(certificate.name, [])
 			listed = {cstr(row.user).strip().casefold() for row in have}
 			missing = [user for user in ids if user.casefold() not in listed]
@@ -188,5 +203,9 @@ def execute():
 		f"{NAME}: {len(result['not_told_apart'])} certificates hold ids that could not be told apart "
 		"(written as one row, as stored; correct them: the users in such a row are not refused by the rule): "
 		f"{', '.join(result['not_told_apart']) or 'none'}"
+	)
+	print(
+		f"{NAME}: {len(result['too_long'])} certificates hold a piece too long to be one user id: left in the old "
+		f"list, which the rule still reads by whole words: {', '.join(result['too_long']) or 'none'}"
 	)
 	return result

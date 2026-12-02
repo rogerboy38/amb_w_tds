@@ -15,6 +15,7 @@ import unittest
 from unittest import mock
 
 import frappe
+import frappe.database.database
 
 from amb_w_tds.patches import t427_fillers_one_per_line as one_per_line
 from amb_w_tds.patches import t433_fillers_to_rows as patch
@@ -147,26 +148,26 @@ class TestTheSplit(unittest.TestCase):
 			f" {A}\r\n\n{B} ",
 			f"{A}\n{B}\n{A}",
 		):
-			self.assertEqual(patch.ids_of(value, USERS), ([A, B], []), repr(value))
+			self.assertEqual(patch.ids_of(value, USERS), ([A, B], [], []), repr(value))
 		for value in (None, "", " \n "):
-			self.assertEqual(patch.ids_of(value, USERS), ([], []))
+			self.assertEqual(patch.ids_of(value, USERS), ([], [], []))
 
 	def test_ids_run_together_are_cut_against_the_users_in_exactly_one_way(self):
-		self.assertEqual(patch.ids_of(ONE + TWO, USERS), ([ONE, TWO], []))
-		self.assertEqual(patch.ids_of(f"{ADMIN}{ONE}\n{A}", USERS), ([ADMIN, ONE, A], []))
-		self.assertEqual(patch.ids_of(A + B, USERS), ([A, B], []))
+		self.assertEqual(patch.ids_of(ONE + TWO, USERS), ([ONE, TWO], [], []))
+		self.assertEqual(patch.ids_of(f"{ADMIN}{ONE}\n{A}", USERS), ([ADMIN, ONE, A], [], []))
+		self.assertEqual(patch.ids_of(A + B, USERS), ([A, B], [], []))
 
 	def test_an_id_that_is_no_user_is_one_row_as_stored(self):
-		self.assertEqual(patch.ids_of(f"gone.user\n{A}", USERS), (["gone.user", A], ["gone.user"]))
+		self.assertEqual(patch.ids_of(f"gone.user\n{A}", USERS), (["gone.user", A], ["gone.user"], []))
 		self.assertEqual(
-			patch.ids_of(f"{A}|{B}", USERS), ([f"{A}|{B}"], [f"{A}|{B}"])
+			patch.ids_of(f"{A}|{B}", USERS), ([f"{A}|{B}"], [f"{A}|{B}"], [])
 		)  # "|" is no separator of B.7.1
 
 	def test_ids_that_cannot_be_told_apart_are_one_row_as_stored(self):
 		glued = f"{ONE}gone@example.com"
-		self.assertEqual(patch.ids_of(glued, USERS), ([glued], [glued]))
+		self.assertEqual(patch.ids_of(glued, USERS), ([glued], [glued], []))
 		ambiguous = {"ab@x", "c@y", "ab@xc", "@y"}  # two ways to cut "ab@xc@y"
-		self.assertEqual(patch.ids_of("ab@xc@y", ambiguous), (["ab@xc@y"], ["ab@xc@y"]))
+		self.assertEqual(patch.ids_of("ab@xc@y", ambiguous), (["ab@xc@y"], ["ab@xc@y"], []))
 
 	def test_a_user_is_listed_once_whatever_the_case(self):
 		self.assertEqual(patch.once([A, B, A.upper(), B, A]), [A, B])
@@ -299,6 +300,58 @@ class TestThePatch(unittest.TestCase):
 		self.assertIn("1 certificates hold ids that could not be told apart", said[3])
 		self.assertIn("COA AMB C-1", said[3])
 		self.assertNotIn("example.com", " ".join(said))
+
+	def test_a_piece_too_long_to_be_one_user_id_is_no_row_and_its_certificate_is_named(self):
+		"""Review of TASKS-433, finding 5: ids run together that are not cut, longer than a Link holds. Written
+		"as stored" the row would stop the migrate on the length of its `user`."""
+		long_piece = "".join(f"gone{i}@example.com" for i in range(9))  # no User of the site, cut in no way
+		self.assertGreater(len(long_piece), 140)
+		self.assertEqual(patch.ids_of(f"{A}\n{long_piece}\n{B}", USERS), ([A, B], [], [long_piece]))
+		site = Site(
+			{
+				"COA AMB": [certificate("C-1", f"{A}\n{long_piece}\n{B}", A), certificate("C-2", long_piece)],
+				"COA AMB2": [certificate("I-1", B, B)],
+			}
+		)
+		result, said = site.run()
+		self.assertEqual(site.users_of("COA AMB", "C-1"), [A, B])  # the other ids are moved as usual
+		self.assertEqual(site.users_of("COA AMB", "C-2"), [])
+		for r in site.inserted:
+			self.assertLessEqual(len(r["user"]), 140)
+		self.assertEqual(result["too_long"], ["COA AMB C-1", "COA AMB C-2"])
+		self.assertEqual((result["no_user"], result["not_told_apart"], result["rows"]), ([], [], 3))
+		self.assertEqual(
+			said[4],
+			"t433_fillers_to_rows: 2 certificates hold a piece too long to be one user id: left in the old "
+			"list, which the rule still reads by whole words: COA AMB C-1, COA AMB C-2",
+		)
+		self.assertNotIn("example.com", " ".join(said))
+		# a second run writes nothing and says the same
+		site.inserted.clear()
+		again, said_again = site.run()
+		self.assertEqual((site.inserted, again["too_long"], said_again[4]), ([], result["too_long"], said[4]))
+
+	def test_the_longest_id_a_link_holds_is_still_a_row(self):
+		self.assertEqual(patch.LINK_LENGTH, frappe.database.database.Database.VARCHAR_LEN)
+		exactly, one_more = "g" * 140, "g" * 141
+		self.assertEqual(patch.ids_of(exactly, USERS), ([exactly], [exactly], []))
+		self.assertEqual(patch.ids_of(one_more, USERS), ([], [], [one_more]))
+		# a long piece that IS cut into Users in exactly one way is those users
+		many = {f"user{i:02d}@example.com" for i in range(12)}
+		glued = "".join(sorted(many))
+		self.assertGreater(len(glued), 140)
+		self.assertEqual(patch.ids_of(glued, many), (sorted(many), [], []))
+
+	def test_a_last_filler_too_long_is_no_row_either(self):
+		site = Site({"COA AMB2": [certificate("I-1", A, "x" * 141)]})
+		result, said = site.run()
+		self.assertEqual(site.users_of("COA AMB2", "I-1"), [A])
+		self.assertEqual((result["too_long"], result["no_user"]), (["COA AMB2 I-1"], []))
+
+	def test_the_line_is_printed_with_none_when_there_is_none(self):
+		_result, said = Site(like_a_site()).run()
+		self.assertEqual(len(said), 5)
+		self.assertTrue(said[4].endswith("by whole words: none"), said[4])
 
 	def test_run_again_it_writes_nothing(self):
 		site = Site(like_a_site())
