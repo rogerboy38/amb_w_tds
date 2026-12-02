@@ -21,8 +21,8 @@ language and sends it through Raven's own bot (`Raven Bot.send_message`, as Rave
 
 A POST NEVER BLOCKS (decision 328). Everything here runs inside `try`: a site without Raven queues nothing; a
 failure to read the facts, to queue the job or to send the message leaves the approval, share, cancel or
-withdrawal as it is, and writes ONE line in the site's log file (`frappe.logger`), never an Error Log and never a
-message to the user. Mail being muted changes nothing here: a post is not mail.
+withdrawal as it is, and writes ONE line in the site's log file (`frappe.logger`, at the level ERROR, which is the
+level a site writes by default: `not_posted`), never an Error Log and never a message to the user. Mail being muted changes nothing here: a post is not mail.
 
 WHICH CHANNEL AND BOT (never typed into this code; `where`):
 
@@ -76,9 +76,16 @@ NO_ROLE = "a role outside the workflow"
 
 
 def not_posted(why):
-	"""ONE line in the site's log file; never an Error Log, never a message, never an exception."""
+	"""ONE line in the site's log file; never an Error Log, never a message, never an exception.
+
+	At the level ERROR (TASKS-427 site defect 4): Frappe's logger writes ERROR and above unless the site configures
+	a log level or the process is the development server (`frappe/utils/logger.py`: `default_log_level`, and
+	`logger.setLevel(frappe.log_level or default_log_level)` in `get_logger`), so the `.warning(...)` that stood
+	here was dropped on every site and nothing recorded a post that was not sent. A line of this logger is a line
+	in `logs/amb_w_tds.certificate_posts.log` (the bench's and the site's); it is not an Error Log row (a logger has
+	file handlers only)."""
 	try:
-		frappe.logger(LOG).warning(f"certificate post not sent: {why}")
+		frappe.logger(LOG).error(f"certificate post not sent: {why}")
 	except Exception:
 		pass
 

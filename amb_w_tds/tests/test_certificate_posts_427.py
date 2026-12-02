@@ -166,7 +166,9 @@ class Site:
 
 	def logger(self, name):
 		assert name == posts.LOG, name
-		return types.SimpleNamespace(warning=self.lines.append)
+		# only `error`: a line at a lower level is not written at a site's default configuration (site defect 4,
+		# tests/test_post_log_line_is_written_427.py), and here it would be an AttributeError, so no line
+		return types.SimpleNamespace(error=self.lines.append)
 
 	# what the tests do
 	def running(self):
