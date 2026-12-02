@@ -568,8 +568,35 @@ function withdrawal_lines(doctype, name, action, preview) {
             lines.push(__('For the lot of this certificate: {0}.', [esc(preview.outcome)]));
         }
     }
-    lines.push(__('Give the reason. It is kept on the certificate and written into the history of each lot record that changes.'));
+    if (!preview_refuses(preview)) {
+        lines.push(__('Give the reason. It is kept on the certificate and written into the history of each lot record that changes.'));
+    }
     return lines;
+}
+
+// TASKS-433 item C.4 (decision 492): does the server's preview already say that the server will refuse the action?
+// `not_allowed`: the user lacks the workflow's role, a permission or the right of a rule (`release_preview.not_allowed`);
+// `refused`: the lot app refuses what the real call would refuse; `held_rows` (the final approval only): a row graded
+// Held refuses the approval. Nothing else in the answer is a refusal: a lot app without the preview (`available`
+// false) and a lot that does not change (`becomes` empty) leave the action possible.
+function preview_refuses(preview) {
+    if (!preview) return false;
+    if (preview.not_allowed || preview.refused) return true;
+    return preview.kind === 'approval' && (preview.held_rows || []).length > 0;
+}
+
+// What the preview says, and one button that closes it. No button of this dialog runs the action or calls the
+// server; the action is dropped (the framework's own call is never made). The server's check stays the guard for
+// every other way to ask.
+function show_preview_refusal(frm, title, lines) {
+    frm.selected_workflow_action = null;
+    const refusal = new frappe.ui.Dialog({
+        title: title,
+        fields: [{ fieldtype: 'HTML', fieldname: 'what', options: lines.map((line) => '<p>' + line + '</p>').join('') }],
+        primary_action_label: __('Close'),
+        primary_action: () => refusal.hide(),
+    });
+    refusal.show();
 }
 
 // The longest reason the server takes (`certificate_rules.WITHDRAWAL_REASON_MAX`; it refuses a longer one, it does
@@ -582,6 +609,12 @@ const WITHDRAWAL_REASON_MAX = 500;
 // whether the call succeeds or fails.
 function ask_withdrawal_reason(frm, action, preview) {
     const lines = withdrawal_lines(frm.doctype, frm.doc.name, action, preview);
+    if (preview_refuses(preview)) {
+        // TASKS-433 item C.4 (decision 492): no reason is asked and no button runs an action the server would refuse
+        lines.push(__('The server would refuse this action, so it is not offered here. Nothing was changed.'));
+        show_preview_refusal(frm, __('Withdraw the release'), lines);
+        return;
+    }
     const d = new frappe.ui.Dialog({
         title: __('Withdraw the release'),
         fields: [
@@ -671,8 +704,16 @@ function approval_lines(doctype, name, preview) {
 }
 
 // Yes goes on with the framework's own action; No (or closing the question) runs nothing. No reason is asked.
+// When the preview already refuses the approval (a row graded Held, or the lot app's refusal), the lines are shown
+// with one button that closes them, and no Yes (TASKS-433 item C.4, decision 492).
 function confirm_final_approval(frm, preview, go_on) {
     const lines = approval_lines(frm.doctype, frm.doc.name, preview);
+    if (preview_refuses(preview)) {
+        // TASKS-433 item C.4 (decision 492): no "Yes" for an approval the server would refuse; `go_on` is never called
+        lines.push(__('The server would refuse this approval, so it is not offered here. Nothing was changed.'));
+        show_preview_refusal(frm, __('Final approval'), lines);
+        return;
+    }
     lines.push(__('Approve it?'));
     frappe.confirm(
         lines.map((line) => '<p>' + line + '</p>').join(''),
