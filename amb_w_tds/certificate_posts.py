@@ -1,0 +1,322 @@
+"""TASKS-427 item B.6 (decision 470): the certificates' posts in Raven.
+
+Three posts, one text each (`text_of`):
+
+- the SHARE of a customer certificate (COA AMB, Approved -> Certificate Shared): the certificate's name, the
+  product's code and its name as the Item carries it, the lot record and the result;
+- a LOT RELEASE: the final approval of a certificate (either type) that names a lot record: the lot record, its
+  quality status after the lot app wrote it, the certificate, and who approved AS A ROLE;
+- a WITHDRAWAL: the Reject of an Approved certificate (either type) or the cancel of a shared COA AMB that names a
+  lot record: the lot record, its status after, the certificate, and who withdrew as a role.
+
+No post names a person: neither a user id nor a full name is read. The withdrawal's reason is not in the post (a
+reason is free text and may name somebody); it is in the certificate's history and in the lot's.
+
+WHERE THEY ARE WRITTEN. Doc events of the two certificates registered in hooks.py, which the framework runs after
+the controller's own method: `on_update` (after `certificate_rules.write_lot` released the lot or took the release
+back), `on_cancel` of COA AMB (after `withdraw_on_cancel`), `on_submit` of COA AMB (the share). Here only the facts
+of the post are read (`facts_of`: no write), and a job is queued AFTER the transaction is committed: an action that
+is rolled back posts nothing. The job (`send`) finds the channel and the bot, builds the text in the site's
+language and sends it through Raven's own bot (`Raven Bot.send_message`, as Raven's document notifications do).
+
+A POST NEVER BLOCKS (decision 328). Everything here runs inside `try`: a site without Raven queues nothing; a
+failure to read the facts, to queue the job or to send the message leaves the approval, share, cancel or
+withdrawal as it is, and writes ONE line in the site's log file (`frappe.logger`), never an Error Log and never a
+message to the user. Mail being muted changes nothing here: a post is not mail.
+
+WHICH CHANNEL AND BOT (never typed into this code; `where`):
+
+1. the site's own configuration keys (site_config.json), when set: `coa_raven_bot` (a Raven Bot),
+   `coa_quality_raven_channel` (the lot posts) and `coa_share_raven_channel` (the share post); a channel is named
+   by its id or by its channel name;
+2. else what the site already has: the Raven Document Notification of COA AMB on "Submit" (the site's own share
+   post: its `sender` bot and its static Channel recipients), enabled or not, the enabled one first.
+
+With neither, nothing is posted (one log line).
+
+THE SHARE POST AND THE SITE'S OWN ONE. No code and no fixture of this app wrote the share post before this item: on
+the sites it is a Raven Document Notification record, whose text is a template in the site's database. While such a
+record is ENABLED for COA AMB on "Submit", Raven sends it and this module sends no share post (never two). When it
+is disabled or absent, the text here is the share post.
+"""
+
+import frappe
+from frappe import _
+from frappe.utils import cint, cstr, escape_html
+
+from amb_w_tds import certificate_rules as rules
+
+RAVEN_APP = "raven"
+BOT_DOCTYPE = "Raven Bot"
+CHANNEL_DOCTYPE = "Raven Channel"
+NOTIFICATION = "Raven Document Notification"
+NOTIFICATION_RECIPIENTS = "Raven Document Notification Recipients"
+SHARED_CERTIFICATE = "COA AMB"
+SHARE_EVENT = "Submit"
+
+BOT_KEY = "coa_raven_bot"
+SHARED, RELEASED, WITHDRAWN = "shared", "released", "withdrawn"
+CHANNEL_KEY = {
+	SHARED: "coa_share_raven_channel",
+	RELEASED: "coa_quality_raven_channel",
+	WITHDRAWN: "coa_quality_raven_channel",
+}
+
+SEND = "amb_w_tds.certificate_posts.send"
+LOG = "amb_w_tds.certificate_posts"
+LOT_STATUS_FIELD = "quality_status"
+# When the acting user holds no role of the workflow step: the first of these the user holds is named.
+KNOWN_ROLES = ("Quality Manager", "Quality User", "Sales Manager", "Marketing Manager", "System Manager")
+NO_ROLE = "a role outside the workflow"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# in the request: the facts of a post, and the job queued after the commit
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def not_posted(why):
+	"""ONE line in the site's log file; never an Error Log, never a message, never an exception."""
+	try:
+		frappe.logger(LOG).warning(f"certificate post not sent: {why}")
+	except Exception:
+		pass
+
+
+def raven_installed():
+	return RAVEN_APP in frappe.get_installed_apps()
+
+
+def workflow_roles(doctype, state_before, state_after):
+	"""The roles the certificate's active workflow gives the step from `state_before` to `state_after`."""
+	name = frappe.db.get_value("Workflow", {"document_type": doctype, "is_active": 1}, "name")
+	workflow = frappe.get_cached_doc("Workflow", name) if name else None
+	roles = []
+	for row in (workflow.get("transitions") if workflow else None) or []:
+		if row.get("state") == state_before and row.get("next_state") == state_after:
+			if row.get("allowed") and row.get("allowed") not in roles:
+				roles.append(row.get("allowed"))
+	return roles
+
+
+def acting_role(doc):
+	"""Who acted, AS A ROLE: the first role of the workflow step just taken (stored state -> state now) that the
+	session user holds; else the first of `KNOWN_ROLES` the user holds; else none. Never a name or a user id."""
+	held = set(frappe.get_roles())
+	before = doc.get_doc_before_save()
+	step = workflow_roles(doc.doctype, rules.state_of(before) if before else None, rules.state_of(doc))
+	for role in [*step, *KNOWN_ROLES]:
+		if role in held:
+			return role
+	return None
+
+
+def product_name(doc):
+	"""The product's name as the Item carries it, else the certificate's own copy (as the approval's confirmation
+	reads it, `api.release_preview.product_name`); None when there is neither."""
+	product = doc.get("product_item")
+	named = frappe.db.get_value("Item", product, "item_name") if product else None
+	return named or doc.get("item_name") or None
+
+
+def facts_of(kind, doc, lot=None):
+	"""What a post says, as plain values (they travel to the job). Reads only."""
+	return {
+		"kind": kind,
+		"doctype": doc.doctype,
+		"name": doc.name,
+		"product": doc.get("product_item") or None,
+		"product_name": product_name(doc),
+		"lot": lot or None,
+		"status": (frappe.db.get_value(rules.LOT_DOCTYPE, lot, LOT_STATUS_FIELD) or None) if lot else None,
+		"result": doc.get("overall_result") or None,
+		"role": acting_role(doc),
+	}
+
+
+def post(kind, doc, lot=None):
+	"""Queue one post for after the commit. Never raises. -> True when a job will be queued."""
+	try:
+		if not raven_installed():
+			return False
+		facts = facts_of(kind, doc, lot)
+
+		def queue():
+			try:
+				frappe.enqueue(SEND, queue="short", facts=facts)
+			except Exception as e:
+				not_posted(f"{kind} {facts.get('doctype')} {facts.get('name')}: not queued ({e!r})")
+
+		frappe.db.after_commit.add(queue)
+		return True
+	except Exception as e:
+		not_posted(f"{kind} {doc.get('doctype')} {doc.get('name')}: {e!r}")
+		return False
+
+
+def on_update(doc, method=None):
+	"""Both certificates: the final approval released the lot; the Reject of an Approved certificate took the
+	release back. A certificate that names no lot record has no lot post."""
+	try:
+		if doc.doctype not in rules.STATE_FIELD:
+			return
+		if rules.becomes_approved(doc):
+			kind, lot = RELEASED, doc.get("batch_reference")
+		elif rules.leaves_approved(doc):
+			# the lot record it named when it was approved, as `certificate_rules.note_lot_move` reads it
+			kind, lot = WITHDRAWN, rules._before(doc).get("batch_reference")
+		else:
+			return
+	except Exception as e:
+		return not_posted(f"{doc.get('doctype')} {doc.get('name')}: {e!r}")
+	if lot:
+		post(kind, doc, lot)
+
+
+def on_cancel(doc, method=None):
+	"""COA AMB: the cancel of a shared certificate took its release back."""
+	if doc.doctype in rules.SHARED_STATE and doc.get("batch_reference"):
+		post(WITHDRAWN, doc, doc.get("batch_reference"))
+
+
+def on_submit(doc, method=None):
+	"""COA AMB: the share."""
+	if doc.doctype in rules.SHARED_STATE:
+		post(SHARED, doc, doc.get("batch_reference"))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# in the job: the channel, the bot, the text, the message
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def share_notification():
+	"""The site's own share post: the Raven Document Notification of COA AMB on "Submit" (the enabled one first,
+	then the one changed last) -> {"name", "enabled", "sender", "channels"}, or None."""
+	rows = frappe.get_all(
+		NOTIFICATION,
+		filters={"document_type": SHARED_CERTIFICATE, "send_alert_on": SHARE_EVENT},
+		fields=["name", "enabled", "sender", "modified"],
+	)
+	if not rows:
+		return None
+	rows.sort(key=lambda row: (cint(row.get("enabled")), cstr(row.get("modified"))), reverse=True)
+	row = rows[0]
+	channels = frappe.get_all(
+		NOTIFICATION_RECIPIENTS,
+		filters={
+			"parent": row.get("name"),
+			"parenttype": NOTIFICATION,
+			"channel_type": "Channel",
+			"variable_type": "Static",
+		},
+		pluck="value",
+		order_by="idx asc",
+	)
+	return {
+		"name": row.get("name"),
+		"enabled": cint(row.get("enabled")),
+		"sender": row.get("sender") or None,
+		"channels": [c for c in channels if c],
+	}
+
+
+def channel_id(value):
+	"""A Raven Channel named by its id, else by its channel name when exactly one channel has it; else None."""
+	if not value:
+		return None
+	if frappe.db.exists(CHANNEL_DOCTYPE, value):
+		return value
+	named = frappe.get_all(CHANNEL_DOCTYPE, filters={"channel_name": value}, pluck="name", limit=2)
+	return named[0] if len(named) == 1 else None
+
+
+def where(kind, notification=None):
+	"""-> {"bot", "channels", "source"}: the bot and the channels of a post of `kind` (see the module's text). The
+	site's own keys first, each by itself; what a key does not give comes from the site's share notification."""
+	conf = frappe.conf
+	bot, channel = conf.get(BOT_KEY), conf.get(CHANNEL_KEY[kind])
+	notification = notification or {}
+	channels = [channel] if channel else list(notification.get("channels") or [])
+	return {
+		"bot": bot or notification.get("sender") or None,
+		"channels": list(dict.fromkeys(c for c in (channel_id(c) for c in channels) if c)),
+		"source": {
+			"bot": f"site_config {BOT_KEY}" if bot else f"{NOTIFICATION} {notification.get('name')}",
+			"channels": f"site_config {CHANNEL_KEY[kind]}"
+			if channel
+			else f"{NOTIFICATION} {notification.get('name')}",
+		},
+	}
+
+
+def text_of(facts, lang=None):
+	"""The text of a post, in `lang` (the site's language in the job). Raven shows a message as markup, so every
+	value is escaped."""
+
+	def t(text):
+		return _(text, lang) if lang else _(text)
+
+	def v(value):
+		return escape_html(cstr(value))
+
+	none = t("none")
+	certificate = f"{v(t(facts.get('doctype')))} {v(facts.get('name'))}"
+	lot = v(facts.get("lot")) if facts.get("lot") else none
+	status = v(t(facts.get("status"))) if facts.get("status") else t("unknown")
+	result = v(t(facts.get("result"))) if facts.get("result") else none
+	role = v(t(facts.get("role"))) if facts.get("role") else t(NO_ROLE)
+	if facts.get("kind") == SHARED:
+		if facts.get("product") and facts.get("product_name"):
+			product = t("Product: {0} ({1})").format(v(facts.get("product")), v(facts.get("product_name")))
+		else:
+			product = t("Product: {0}").format(v(facts.get("product")) if facts.get("product") else none)
+		return "<br>".join(
+			[
+				t("Certificate shared: {0}").format(certificate),
+				product,
+				t("Lot record: {0}").format(lot),
+				t("Result: {0}").format(result),
+			]
+		)
+	if facts.get("kind") == RELEASED:
+		return t(
+			"Lot record {0}: quality status {1}, by the approval of {2} (result {3}). Approved by the role {4}."
+		).format(lot, status, certificate, result, role)
+	return t(
+		"Lot record {0}: quality status {1}, after the release by {2} was withdrawn. Withdrawn by the role {3}."
+	).format(lot, status, certificate, role)
+
+
+def send(facts):
+	"""The job: send one post. Never raises (a failed job would write an Error Log each time). -> the number of
+	channels the message went to."""
+	kind, label = facts.get("kind"), f"{facts.get('kind')} {facts.get('doctype')} {facts.get('name')}"
+	try:
+		if not raven_installed():
+			return 0
+		notification = share_notification()
+		if kind == SHARED and notification and notification.get("enabled"):
+			return 0  # the site's own share post is sent by Raven: never two
+		target = where(kind, notification)
+		if not target["bot"] or not target["channels"]:
+			not_posted(f"{label}: no Raven bot or channel is configured ({target['source']})")
+			return 0
+		lang = frappe.db.get_single_value("System Settings", "language") or None
+		text = text_of(facts, lang)
+		bot = frappe.get_doc(BOT_DOCTYPE, target["bot"])
+		for channel in target["channels"]:
+			bot.send_message(
+				channel_id=channel,
+				text=text,
+				link_doctype=facts.get("doctype"),
+				link_document=facts.get("name"),
+			)
+		return len(target["channels"])
+	except Exception as e:
+		try:
+			frappe.db.rollback()
+		except Exception:
+			pass
+		not_posted(f"{label}: {e!r}")
+		return 0

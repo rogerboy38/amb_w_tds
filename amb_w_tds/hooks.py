@@ -191,12 +191,22 @@ doc_events = {
             "amb_w_tds.amb_w_tds.doctype.coa_amb.coa_amb.validate_css_on_submit",
             # P1.4 QR Phase-1: mint token + attach shared PDF (signature-guarded, never breaks submit)
             "amb_w_tds.coa_qr.on_coa_submit",
+            # TASKS-427 item B.6 (decision 470): the share's post in Raven, queued after the commit; never blocks
+            "amb_w_tds.certificate_posts.on_submit",
         ],
         # TASKS-427 item B.5 (decision 469): the Item's three last-certificate fields. After the controller's own
         # method (the lot is written first), in the same transaction: the final approval writes them; a Reject, a
         # cancel or the deletion of an Approved certificate restores the newest other approved one, or empties them.
-        "on_update": ["amb_w_tds.item_last_certificate.on_update"],
-        "on_cancel": ["amb_w_tds.item_last_certificate.on_cancel"],
+        "on_update": [
+            "amb_w_tds.item_last_certificate.on_update",
+            # TASKS-427 item B.6 (decision 470): a short post in Raven at each lot release and each withdrawal by a
+            # certificate, after the lot was written; queued after the commit; never blocks
+            "amb_w_tds.certificate_posts.on_update",
+        ],
+        "on_cancel": [
+            "amb_w_tds.item_last_certificate.on_cancel",
+            "amb_w_tds.certificate_posts.on_cancel",  # item B.6: the withdrawal's post
+        ],
         "on_trash": ["amb_w_tds.item_last_certificate.on_trash"],
     },
     # TASKS-427: the internal certificate's own events (it had none here; its rules are in its controller).
@@ -205,6 +215,8 @@ doc_events = {
             # item B.4 (decision 468): no result row without a parameter
             "amb_w_tds.result_rows.refuse_rows_without_parameter",
         ],
+        # item B.6 (decision 470): the lot release's and the withdrawal's post in Raven; never blocks
+        "on_update": ["amb_w_tds.certificate_posts.on_update"],
     },
 }
 

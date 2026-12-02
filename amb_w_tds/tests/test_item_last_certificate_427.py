@@ -408,8 +408,9 @@ class TestTheInternalCertificateWritesNothing(unittest.TestCase):
 	def test_only_the_customer_certificate_is_hooked(self):
 		hooks = importlib.import_module("amb_w_tds.hooks")
 		for event in ("on_update", "on_cancel", "on_trash"):
-			self.assertEqual(hooks.doc_events["COA AMB"][event], [f"amb_w_tds.item_last_certificate.{event}"])
-			self.assertNotIn(event, hooks.doc_events["COA AMB2"])
+			path = f"amb_w_tds.item_last_certificate.{event}"
+			self.assertEqual(hooks.doc_events["COA AMB"][event][0], path)
+			self.assertNotIn(path, hooks.doc_events["COA AMB2"].get(event, []))
 
 
 def _json(*parts):
