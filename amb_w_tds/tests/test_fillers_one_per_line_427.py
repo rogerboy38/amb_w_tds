@@ -225,6 +225,24 @@ class TestThePatch(unittest.TestCase):
 		for value in (ONE, f"{ONE}\n{TWO}", f"{A}\n{B}\n{ONE}", A, "Administrator"):
 			self.assertFalse(found.search(value), repr(value))
 
+	def test_every_run_says_what_the_count_does_not_see(self):
+		"""Review of TASKS-427, finding 9: an id without "@" glued to another id is not selected (one "@" at most
+		on the line, no separator), although it could be split; the summary says so, also when the count is 0."""
+		glued = "Administrator" + ONE
+		self.assertFalse(re.search(patch.PATTERN, glued))
+		self.assertEqual(patch.one_per_line(glued, {"Administrator", ONE}), f"Administrator\n{ONE}")
+		nothing = Database(stored_rows(**{"COA AMB": [("C-1", glued)]}))
+		something = Database(stored_rows(**{"COA AMB": [("C-1", glued), ("C-2", f"{ONE} {TWO}")]}))
+		for db, found in ((nothing, 0), (something, 1)):
+			result, said = db.run()
+			self.assertEqual(result["found"], found)
+			self.assertEqual(said.count(patch.NOT_SEEN), 1)
+			self.assertNotIn("C-1", [w[1] for w in db.writes])
+		self.assertEqual(nothing.writes, [])
+		self.assertIn('an id without "@" is written together with another id', patch.NOT_SEEN)
+		self.assertIn("not selected and not counted", patch.NOT_SEEN)
+		self.assertIn("NOT_SEEN", patch.__doc__)
+
 	def test_what_can_be_split_is_split_and_what_cannot_is_left_and_named(self):
 		db = Database(
 			stored_rows(
