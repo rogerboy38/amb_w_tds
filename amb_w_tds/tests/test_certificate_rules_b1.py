@@ -20,6 +20,7 @@ from unittest import mock
 import frappe
 
 from amb_w_tds import certificate_rules as rules
+from amb_w_tds import filler_role
 from amb_w_tds.amb_w_tds.doctype.coa_amb import coa_amb as amb
 from amb_w_tds.amb_w_tds.doctype.coa_amb2 import coa_amb2 as amb2
 from amb_w_tds.api import certificate as api
@@ -28,6 +29,8 @@ PKG = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CLASSES = {"COA AMB": amb.COAAMB, "COA AMB2": amb2.COAAMB2}
 BOTH = ("COA AMB", "COA AMB2")
 TODAY = "2026-11-26"
+# TASKS-433 item C.8 (decision 498): the time a new filler row records (`filled_on`) on the stand-in site
+NOW = "2026-11-26 10:00:00"
 
 
 def _throw(msg, *a, **k):
@@ -52,9 +55,48 @@ def row(name, result, spec="1 - 10", title=0):
 
 
 def named(doctype, name, user="u"):
-	"""What a row saved by itself writes on its certificate: the filler, and the filler added to the list of everyone
-	who ever filled it (TASKS-390, decision 337; TASKS-391, decision 340; empty before here)."""
-	return (doctype, name, {"filled_by": user, rules.FILLERS_FIELD: user})
+	"""What a row saved by itself writes on its certificate's own columns: the filler. Since TASKS-433 item C.8
+	(decision 498) the old text list is not written; who is added to the table of everyone who ever filled it is
+	what `fake.filler_rows_inserted` holds (`filler_row`)."""
+	return (doctype, name, {"filled_by": user})
+
+
+def filler_row(user, role=None, filled_on=None, **kw):
+	"""A row of the table "Filled By (all)" as plain values (TASKS-433 item C.8)."""
+	return frappe._dict(user=user, role=role, filled_on=filled_on, **kw)
+
+
+def filler_rows_of(*users):
+	"""Stored rows as the patch or an old save left them: the users, no role, no time, each under a name."""
+	return [filler_row(user, name=f"filler-{i}", idx=i) for i, user in enumerate(users, 1)]
+
+
+def rows_from_text(text):
+	"""TASKS-433 item C.8 (decision 498): the tests written for the text list name a certificate's fillers as that
+	text, one id per line. Here the same users are the certificate's stored ROWS, in that order (and its old text
+	field is empty): what was a line of the text is a row of the table."""
+	return filler_rows_of(*(text or "").split())
+
+
+def users_of(source):
+	"""The users of the filler rows of a document or a stored one, in their order."""
+	return [r.get("user") for r in rules.filler_rows(source)]
+
+
+def listed(source):
+	"""The users of the filler rows of a document or a stored one, one per line, None when it has no row: the
+	form in which the tests written for the text list state who is listed (the old text field itself is no longer
+	written, which `test_filler_table_433` pins)."""
+	return "\n".join(users_of(source)) or None
+
+
+def sent_list(text):
+	"""What a caller that wants `text` to be the list of fillers sends: the old text field typed so, and the
+	same users as rows of the table (new rows: a copy or a typed row has no stored name)."""
+	return {
+		rules.FILLERS_FIELD: text,
+		rules.FILLERS_TABLE: [filler_row(user) for user in (text or "").split()],
+	}
 
 
 def customers():
@@ -147,6 +189,18 @@ GIVEN_REASON = "a reason given by the test"
 
 
 @contextmanager
+def a_fill_records_no_role_and_the_time_now():
+	"""TASKS-433 item C.8 (decision 498), for a stand-in site that has no workflow and no clock of its own: the
+	row a save writes for a new filler records no role and the time `NOW`. (`site` below reads the role from its
+	own stand-in; the role and the time themselves are tested in `test_filler_table_433`.)"""
+	with (
+		mock.patch.object(filler_role, "held_now", lambda doctype: None),
+		mock.patch.object(rules, "now_datetime", lambda: NOW),
+	):
+		yield
+
+
+@contextmanager
 def every_withdrawal_has_a_reason():
 	with (
 		mock.patch.object(rules, "withdrawal_reason", lambda doc: GIVEN_REASON),
@@ -167,17 +221,29 @@ def site(
 	below=None,
 	parent_field=True,
 	spec_rows=(),
+	stored_filler_rows=None,
 ):
 	"""What the rules read outside the document: the session user, and the lot's Batches, inspections and NCs.
 	`below` maps a lot record to the records whose parent it is (TASKS-387). `spec_rows` are the rows of the
 	certificate's specification (TASKS-425 item G.1: read at Review and at the final approval; none by default, so a
-	certificate without grade rows is judged as before)."""
+	certificate without grade rows is judged as before). `stored_filler_rows` (TASKS-433 item C.8) maps (certificate type, name) to the rows of its
+	stored table "Filled By (all)", for the two readers that ask the database for them (an amendment's original; a
+	row saved by itself); a filler row inserted directly is recorded in `fake.filler_rows_inserted`."""
 	asked = []
 	below = below or {}
+	stored_filler_rows = stored_filler_rows or {}
+	filler_rows_inserted = []
 
 	def get_all(doctype, filters=None, pluck=None, **kw):
 		if doctype == rules.SPECIFICATION_ROW_DOCTYPE:
 			return list(spec_rows)
+		if doctype == rules.FILLER_ROW_DOCTYPE:
+			assert filters["parentfield"] == rules.FILLERS_TABLE and kw.get("order_by") == "idx asc", (
+				filters,
+				kw,
+			)
+			rows = stored_filler_rows.get((filters["parenttype"], filters["parent"]), ())
+			return [frappe._dict({f: r.get(f) for f in kw["fields"]}) for r in rows]
 		asked.append((doctype, filters))
 		if doctype == "Batch AMB":
 			return [name for parent in filters["parent_batch_amb"][1] for name in below.get(parent, ())]
@@ -197,6 +263,11 @@ def site(
 		msgprint=mock.Mock(),
 		get_meta=lambda dt: types.SimpleNamespace(has_field=lambda f: has_field(dt, f)),
 		get_all=get_all,
+		# TASKS-433 item C.8: the only document the rules build is a filler row, inserted directly
+		get_doc=lambda values: types.SimpleNamespace(
+			db_insert=lambda: filler_rows_inserted.append(dict(values))
+		),
+		filler_rows_inserted=filler_rows_inserted,
 		db=types.SimpleNamespace(
 			exists=lambda dt, name=None: nc_doctype,
 			# TASKS-397 (decision 349): the original "COA-0" the amendments here name is readable and filled by no
@@ -212,7 +283,10 @@ def site(
 		# TASKS-385: the type check now reads the product's Item; on this stand-in site no product is an Item, so no
 		# type is judged here (the type has its own tests in test_certificate_links_b2).
 		stack.enter_context(mock.patch.object(api, "frappe", fake))
+		# TASKS-433 item C.8: the role a new filler row records is read from the same stand-in site
+		stack.enter_context(mock.patch.object(filler_role, "frappe", fake))
 		stack.enter_context(mock.patch.object(rules, "nowdate", lambda: TODAY))
+		stack.enter_context(mock.patch.object(rules, "now_datetime", lambda: NOW))
 		stack.enter_context(mock.patch.object(frappe, "throw", _throw))
 		for module in (rules, amb, amb2):
 			stack.enter_context(mock.patch.object(module, "_", lambda s: s))
@@ -666,21 +740,33 @@ class TestFilledBy(unittest.TestCase):
 		)()
 		with site(user="u") as fake:
 			row_read = frappe._dict(stored_row) if stored_row else None
-			# the row's stored fields; the certificate's stored list of fillers (TASKS-390) is empty here
+			# the row's stored fields; the certificate is stored, has no `filled_by` and (TASKS-433 item C.8) no
+			# filler rows here
 			fake.db.get_value = mock.Mock(
-				side_effect=lambda dt, name, fields, *a, **k: None
-				if fields == rules.FILLERS_FIELD
-				else row_read
+				side_effect=lambda dt, name, fields, *a, **k: frappe._dict(name=name, filled_by=None)
+				if dt in rules.STATE_FIELD
+				else (None if dt == "Workflow" else row_read)
 			)
 			rules.note_filler_of_row(r, method)
+		self.rows_inserted = [(v["parenttype"], v["parent"], v["user"]) for v in fake.filler_rows_inserted]
+		self.assertTrue(
+			all(
+				(v["doctype"], v["parentfield"], v["idx"], v["role"], v["filled_on"])
+				== ("COA Filler", "fillers", 1, None, NOW)
+				for v in fake.filler_rows_inserted
+			)
+		)
 		return [c.args for c in fake.db.set_value.call_args_list]
 
 	def test_a_result_row_saved_by_itself_names_the_session_user_on_its_certificate(self):
 		in_db = {"parent": "COA-1", "parenttype": "COA AMB2", "result": "5"}
 		sent = {"name": "row-1", "parent": "COA-1", "parenttype": "COA AMB2", "result": "6"}
 		self.assertEqual(self.hook(sent, in_db), [named("COA AMB2", "COA-1")])
+		# TASKS-433 item C.8 (decision 498): and the user gets a row in its table of fillers (was: a line of the text)
+		self.assertEqual(self.rows_inserted, [("COA AMB2", "COA-1", "u")])
 		# unchanged result: nothing is written
 		self.assertEqual(self.hook(dict(sent, result="5"), in_db), [])
+		self.assertEqual(self.rows_inserted, [])
 		# a new row and a deleted row are changes with or without a result (Review 2)
 		self.assertEqual(self.hook(dict(sent, result=""), None, new=True), [named("COA AMB2", "COA-1")])
 		self.assertEqual(
@@ -699,6 +785,7 @@ class TestFilledBy(unittest.TestCase):
 			moved,
 			[named("COA AMB", "COA-2"), named("COA AMB2", "COA-1")],
 		)
+		self.assertEqual(self.rows_inserted, [("COA AMB", "COA-2", "u"), ("COA AMB2", "COA-1", "u")])
 		# a row of any other parent is not touched
 		other = {"parent": "LOTE-1", "parenttype": "Batch AMB", "result": "5"}
 		self.assertEqual(self.hook(dict(sent, parent="LOTE-1", parenttype="Batch AMB"), other), [])
@@ -801,7 +888,10 @@ class TestMayThisBeApproved(unittest.TestCase):
 		self.assertEqual((unchanged.filled_by, unchanged.fillers_since_draft), (None, None))
 		changed = cert(state="Pending Supervisor", rows=[row("r1", "5.1")], before=before)
 		self.assertIsNone(save(changed, user="filler"))
-		self.assertEqual((changed.filled_by, changed.fillers_since_draft), ("filler", "filler"))
+		# TASKS-433 item C.8 (decision 498): the user is recorded as a row of the table (was: a line of the text),
+		# and the old text field is not written
+		self.assertEqual((changed.filled_by, users_of(changed)), ("filler", ["filler"]))
+		self.assertIsNone(changed.fillers_since_draft)
 		# the filler who set it back cannot approve; another person can
 		before = stored("COA AMB", "Pending Supervisor", [row("r1", "5")], filled_by="filler")
 		self.assertIn(

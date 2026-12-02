@@ -24,7 +24,7 @@ import frappe
 from amb_w_tds import certificate_rules as rules
 from amb_w_tds.amb_w_tds.doctype.coa_amb import coa_amb as amb
 from amb_w_tds.amb_w_tds.doctype.coa_amb2 import coa_amb2 as amb2
-from amb_w_tds.tests.test_certificate_rules_b1 import cert, row, stored
+from amb_w_tds.tests.test_certificate_rules_b1 import cert, listed, row, sent_list, stored
 from amb_w_tds.tests.test_coa_amb2_approved_lock import _Sub
 from amb_w_tds.tests.test_identity_share_freeze_387 import as_sent, run
 from amb_w_tds.tests.test_quality_chain_390 import after, in_review
@@ -80,12 +80,12 @@ class TestTheListIsNeverEmptied(unittest.TestCase):
 				s.batch_reference = "LOT-1"
 				s[rules.FILLERS_FIELD] = None
 				_d, s = save(doctype, s, A, coa_quality_test_parameter=[row("r1", "5"), row("r2", "6")])
-				self.assertEqual((s.filled_by, s[rules.FILLERS_FIELD]), (A, A))
+				self.assertEqual((s.filled_by, listed(s)), (A, A))
 				_d, s = save(doctype, s, A, state="Pending Supervisor")
 				back, s = save(doctype, s, A, state="Draft")  # A's own "Return for correction"
-				self.assertEqual(back.fillers_since_draft, A)  # not emptied
+				self.assertEqual(listed(back), A)  # not emptied
 				s = change_and_set_back(doctype, s, B)
-				self.assertEqual((s.filled_by, s[rules.FILLERS_FIELD]), (B, f"{A}\n{B}"))
+				self.assertEqual((s.filled_by, listed(s)), (B, f"{A}\n{B}"))
 				self.assertEqual([r.result for r in s.coa_quality_test_parameter], ["5", "6"])
 				_d, s = save(doctype, s, B, state="Pending Supervisor")
 				s = signed_by(doctype, s, A)
@@ -95,7 +95,7 @@ class TestTheListIsNeverEmptied(unittest.TestCase):
 				s = signed_by(doctype, s, C)
 				d = as_sent(doctype, s, state="Approved")
 				self.assertIsNone(run(d, user=C))
-				self.assertEqual((d.approved_by, d.fillers_since_draft), (C, f"{A}\n{B}"))
+				self.assertEqual((d.approved_by, listed(d)), (C, f"{A}\n{B}"))
 
 	def test_an_old_certificate_with_only_filled_by_keeps_its_filler_on_the_list(self):
 		"""TASKS-391 review, finding 1: a certificate stored before the list existed (13.12.23) carries `filled_by` A
@@ -105,7 +105,7 @@ class TestTheListIsNeverEmptied(unittest.TestCase):
 			with self.subTest(doctype=doctype):
 				s = in_review(doctype, filled_by=A, fillers=None)
 				s = change_and_set_back(doctype, s, B)
-				self.assertEqual((s.filled_by, s[rules.FILLERS_FIELD]), (B, f"{A}\n{B}"))
+				self.assertEqual((s.filled_by, listed(s)), (B, f"{A}\n{B}"))
 				s = signed_by(doctype, s, A)
 				self.assertIn(IN_THE_LIST, run(as_sent(doctype, s, state="Approved"), user=A) or "")
 				s = signed_by(doctype, s, C)
@@ -120,7 +120,7 @@ class TestTheListIsNeverEmptied(unittest.TestCase):
 				s[STATE[doctype]] = "Approved"
 				s.overall_result = "Pass"
 				reject, s = save(doctype, s, C, state="Draft")
-				self.assertEqual((reject.fillers_since_draft, reject.filled_by), (f"{A}\n{B}", B))
+				self.assertEqual((listed(reject), reject.filled_by), (f"{A}\n{B}", B))
 				_d, s = save(doctype, s, C, state="Pending Supervisor")
 				s = signed_by(doctype, s, A)
 				self.assertIn(IN_THE_LIST, run(as_sent(doctype, s, state="Approved"), user=A) or "")
@@ -130,7 +130,7 @@ class TestTheListIsNeverEmptied(unittest.TestCase):
 			for user in (A, C):  # a filler, or another reviewer, returns it
 				with self.subTest(doctype=doctype, user=user):
 					back, _s = save(doctype, in_review(doctype, filled_by=A, fillers=A), user, state="Draft")
-					self.assertEqual((back.fillers_since_draft, back.filled_by), (A, A))
+					self.assertEqual((listed(back), back.filled_by), (A, A))
 
 	def test_every_way_into_draft_keeps_it(self):
 		"""Pending Supervisor, Validated or Approved back to Draft (Return for correction, the Reject, any other)."""
@@ -142,7 +142,7 @@ class TestTheListIsNeverEmptied(unittest.TestCase):
 					if from_state == "Approved":
 						s.update(approved_by=C, approval_date="2026-11-26", overall_result="Pass")
 					d, _s = save(doctype, s, C, state="Draft")
-					self.assertEqual(d.fillers_since_draft, f"{A}\n{B}")
+					self.assertEqual(listed(d), f"{A}\n{B}")
 
 	def test_a_duplicate_starts_an_empty_list(self):
 		"""A Duplicate copies the fields it may (the form's copy honours `no_copy`; the server's `copy_doc` does not by
@@ -151,12 +151,12 @@ class TestTheListIsNeverEmptied(unittest.TestCase):
 		`test_amend_keeps_fillers_and_variant_sales_397`)."""
 		for doctype in BOTH:
 			with self.subTest(doctype=doctype):
-				duplicate = cert(doctype, new=True, filled_by=A, **{rules.FILLERS_FIELD: f"{A}\n{B}"})
+				duplicate = cert(doctype, new=True, filled_by=A, **sent_list(f"{A}\n{B}"))
 				self.assertIsNone(run(duplicate, user=C))
-				self.assertEqual((duplicate.filled_by, duplicate.fillers_since_draft), (C, C))
-				empty = cert(doctype, new=True, rows=[], **{rules.FILLERS_FIELD: A})
+				self.assertEqual((duplicate.filled_by, listed(duplicate)), (C, C))
+				empty = cert(doctype, new=True, rows=[], **sent_list(A))
 				self.assertIsNone(run(empty, user=C))
-				self.assertIsNone(empty.fillers_since_draft)
+				self.assertIsNone(listed(empty))
 
 	def test_the_field_keeps_its_name_and_says_all_on_both_certificates(self):
 		"""TASKS-433 item C.8 (decision 498): the list is the table `fillers` now, and it is the table that carries

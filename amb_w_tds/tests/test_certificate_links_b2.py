@@ -18,6 +18,7 @@ from amb_w_tds import certificate_rules as rules
 from amb_w_tds.amb_w_tds.doctype.coa_amb import coa_amb as amb
 from amb_w_tds.amb_w_tds.doctype.coa_amb2 import coa_amb2 as amb2
 from amb_w_tds.api import certificate as api
+from amb_w_tds.tests.test_certificate_rules_b1 import a_fill_records_no_role_and_the_time_now
 
 PKG = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CLASSES = {"COA AMB": amb.COAAMB, "COA AMB2": amb2.COAAMB2}
@@ -84,6 +85,7 @@ def site(db=None, docs=None, level_field=True):
 			stack.enter_context(mock.patch.object(module, "frappe", fake))
 			stack.enter_context(mock.patch.object(module, "_", lambda s: s))
 		stack.enter_context(mock.patch.object(frappe, "throw", _throw))
+		stack.enter_context(a_fill_records_no_role_and_the_time_now())  # TASKS-433 item C.8
 		yield fake
 
 

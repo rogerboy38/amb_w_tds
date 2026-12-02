@@ -29,7 +29,10 @@ from amb_w_tds.tests.test_certificate_rules_b1 import (
 	GIVEN_REASON,
 	cert,
 	every_withdrawal_has_a_reason,
+	listed,
 	row,
+	rows_from_text,
+	sent_list,
 	site,
 	stored,
 )
@@ -47,7 +50,9 @@ LAST_FILLER = "you entered or changed its results last"
 
 
 def in_review(doctype, filled_by=A, fillers=None, lot="LOT-1", **kw):
-	"""A certificate in Pending Supervisor, signed by C (who may approve it), with its list of fillers."""
+	"""A certificate in Pending Supervisor, signed by C (who may approve it), with its list of fillers: `fillers`
+	names them one id per line, and they are the certificate's stored ROWS (TASKS-433 item C.8, decision 498; its
+	old text field is empty)."""
 	before = stored(
 		doctype,
 		"Pending Supervisor",
@@ -56,7 +61,8 @@ def in_review(doctype, filled_by=A, fillers=None, lot="LOT-1", **kw):
 		batch_reference=lot,
 		signed_by=C,
 	)
-	before[rules.FILLERS_FIELD] = fillers
+	before[rules.FILLERS_TABLE] = rows_from_text(fillers)
+	before[rules.FILLERS_FIELD] = None
 	before.update(kw)
 	return before
 
@@ -64,10 +70,15 @@ def in_review(doctype, filled_by=A, fillers=None, lot="LOT-1", **kw):
 def after(d, before):
 	"""What the database holds after the save of `d` (the stored document with what the save wrote)."""
 	out = frappe._dict(before)
-	for k in list(before) + [rules.FILLERS_FIELD, "filled_by", "approved_by", "approval_date"]:
+	for k in [*before, rules.FILLERS_TABLE, rules.FILLERS_FIELD, "filled_by", "approved_by", "approval_date"]:
 		if k in d.__dict__:
 			out[k] = d.__dict__[k]
 	out.coa_quality_test_parameter = [frappe._dict(r) for r in d.coa_quality_test_parameter]
+	# TASKS-433 item C.8: a filler row this save added is stored under a name from now on
+	out[rules.FILLERS_TABLE] = [
+		frappe._dict(r, name=r.get("name") or f"filler-{i}")
+		for i, r in enumerate(out.get(rules.FILLERS_TABLE) or [], 1)
+	]
 	return out
 
 
@@ -148,14 +159,14 @@ class TestEveryFillerSinceDraft(unittest.TestCase):
 				back.coa_quality_test_parameter[0].result = "5"
 				self.assertIsNone(run(back, user=B))
 				stored_now = after(back, stored_now)
-				self.assertEqual((stored_now.filled_by, stored_now[rules.FILLERS_FIELD]), (B, f"{A}\n{B}"))
+				self.assertEqual((stored_now.filled_by, listed(stored_now)), (B, f"{A}\n{B}"))
 				self.assertEqual([r.result for r in stored_now.coa_quality_test_parameter], ["5", "6"])
 				# the change cleared the signature (decision 331): C draws it again
 				sign = as_sent(doctype, stored_now, autorizacion="drawn by C")
 				self.assertIsNone(run(sign, user=C))
 				stored_now = after(sign, stored_now)
 				stored_now.signed_by = sign.signed_by
-				self.assertEqual(stored_now[rules.FILLERS_FIELD], f"{A}\n{B}")  # signing is not filling
+				self.assertEqual(listed(stored_now), f"{A}\n{B}")  # signing is not filling
 				refusal = run(as_sent(doctype, stored_now, state="Approved"), user=A)
 				self.assertIn(IN_THE_LIST, refusal or "")
 				self.assertIn("a person who changed none of them must approve it", refusal)
@@ -176,14 +187,14 @@ class TestEveryFillerSinceDraft(unittest.TestCase):
 			second.coa_quality_test_parameter[1].result = "6"
 			self.assertIsNone(run(second, user=B))
 			stored_now = after(second, stored_now)
-			self.assertEqual(stored_now[rules.FILLERS_FIELD], f"{A}\n{B}")
+			self.assertEqual(listed(stored_now), f"{A}\n{B}")
 			stored_now[rules.STATE_FIELD[doctype]] = "Pending Supervisor"
 			stored_now.update(autorizacion="drawn by C", signed_by=C)
 			for user in (A, B):
 				self.assertIsNotNone(run(as_sent(doctype, stored_now, state="Approved"), user=user), user)
 			d = as_sent(doctype, stored_now, state="Approved")
 			self.assertIsNone(run(d, user=C), doctype)
-			self.assertEqual((d.approved_by, d.filled_by, d.fillers_since_draft), (C, B, f"{A}\n{B}"))
+			self.assertEqual((d.approved_by, d.filled_by, listed(d)), (C, B, f"{A}\n{B}"))
 
 	def test_return_for_correction_keeps_the_list_without_adding_the_one_who_returns(self):
 		"""TASKS-391 (decision 340): the list is no longer emptied on entering Draft."""
@@ -191,14 +202,14 @@ class TestEveryFillerSinceDraft(unittest.TestCase):
 			stored_now = in_review(doctype, filled_by=B, fillers=f"{A}\n{B}")
 			back = as_sent(doctype, stored_now, state="Draft")  # the workflow's "Return for correction"
 			self.assertIsNone(run(back, user=C))
-			self.assertEqual(back.fillers_since_draft, f"{A}\n{B}")
+			self.assertEqual(listed(back), f"{A}\n{B}")
 			self.assertEqual(back.filled_by, B)  # the last filler stays as stored
 			stored_now = after(back, stored_now)
 			# the next change in Draft adds to the same list
 			fix = as_sent(doctype, stored_now)
 			fix.coa_quality_test_parameter[0].result = "5.5"
 			self.assertIsNone(run(fix, user=C))
-			self.assertEqual((fix.filled_by, fix.fillers_since_draft), (C, f"{A}\n{B}\n{C}"))
+			self.assertEqual((fix.filled_by, listed(fix)), (C, f"{A}\n{B}\n{C}"))
 
 	def test_the_reject_from_approved_keeps_the_list_too(self):
 		for doctype in BOTH:
@@ -209,7 +220,7 @@ class TestEveryFillerSinceDraft(unittest.TestCase):
 			approved.overall_result = "Pass"
 			reject = as_sent(doctype, approved, state="Draft")
 			self.assertIsNone(run(reject, user=C), doctype)
-			self.assertEqual((reject.fillers_since_draft, reject.filled_by), (f"{A}\n{B}", B))
+			self.assertEqual((listed(reject), reject.filled_by), (f"{A}\n{B}", B))
 
 	def test_a_save_that_stays_in_draft_or_moves_on_keeps_the_list(self):
 		for doctype in BOTH:
@@ -222,7 +233,7 @@ class TestEveryFillerSinceDraft(unittest.TestCase):
 				before[rules.STATE_FIELD[doctype]] = before_state
 				d = as_sent(doctype, before, state=state)
 				self.assertIsNone(run(d, user=C))
-				self.assertEqual(d.fillers_since_draft, f"{A}\n{B}", (doctype, state))
+				self.assertEqual(listed(d), f"{A}\n{B}", (doctype, state))
 
 	def test_the_list_cannot_be_typed(self):
 		for doctype in BOTH:
@@ -230,17 +241,24 @@ class TestEveryFillerSinceDraft(unittest.TestCase):
 				d = as_sent(
 					doctype,
 					in_review(doctype, filled_by=B, fillers=f"{A}\n{B}"),
-					**{rules.FILLERS_FIELD: typed},
+					**sent_list(
+						typed
+					),  # TASKS-433 item C.8: the old text typed AND those users sent as the rows
 				)
 				self.assertIsNone(run(d, user=C))
-				self.assertEqual(d.fillers_since_draft, f"{A}\n{B}", typed)
+				self.assertEqual(listed(d), f"{A}\n{B}", typed)
+				self.assertEqual([r.get("name") for r in d.fillers], ["filler-1", "filler-2"], typed)
+				self.assertIsNone(
+					d.__dict__[rules.FILLERS_FIELD], typed
+				)  # the stored text (none), not the typed
 			# a new certificate (also a Duplicate or an Amend, which copy it) starts with its maker only, if they fill
-			d = cert(doctype, new=True, **{rules.FILLERS_FIELD: f"{A}\n{B}"})
+			d = cert(doctype, new=True, **sent_list(f"{A}\n{B}"))
 			self.assertIsNone(run(d, user=C))
-			self.assertEqual(d.fillers_since_draft, C)
-			d = cert(doctype, new=True, rows=[], **{rules.FILLERS_FIELD: f"{A}\n{B}"})
+			self.assertEqual(listed(d), C)
+			d = cert(doctype, new=True, rows=[], **sent_list(f"{A}\n{B}"))
 			self.assertIsNone(run(d, user=C))
-			self.assertIsNone(d.fillers_since_draft)
+			self.assertIsNone(listed(d))
+			self.assertIsNone(d.__dict__[rules.FILLERS_FIELD])
 
 	def test_each_kind_of_filling_adds_to_the_list(self):
 		"""The customers list and the identity (in Draft) as well as the results."""
@@ -253,7 +271,7 @@ class TestEveryFillerSinceDraft(unittest.TestCase):
 		):
 			d = as_sent("COA AMB", before, **values)
 			self.assertIsNone(run(d, user=B), values)
-			self.assertEqual(d.fillers_since_draft, f"{A}\n{B}", values)
+			self.assertEqual(listed(d), f"{A}\n{B}", values)
 
 	def test_a_certificate_from_before_the_list_counts_its_stored_filler(self):
 		"""Narrowest reading: no list stored (a certificate from before 13.12.23) = the stored `filled_by`."""
@@ -269,27 +287,40 @@ class TestEveryFillerSinceDraft(unittest.TestCase):
 		self.assertNotIn("change it, save", refusal)
 
 	def row_hook(self, hook, row_doctype, sent, stored_row, stored_fillers, stored_filler=None):
+		"""-> (what is written on the certificate's own columns, the users given a row in its table of fillers).
+		`stored_fillers` names the certificate's stored rows, one id per line (TASKS-433 item C.8)."""
 		r = types.SimpleNamespace(doctype=row_doctype, get=lambda k: sent.get(k), is_new=lambda: False)
-		with site(user=B) as fake:
+		with site(user=B, stored_filler_rows={("COA AMB", "COA-1"): rows_from_text(stored_fillers)}) as fake:
 
 			def get_value(doctype, name, fields, as_dict=False, for_update=False):
 				if doctype == row_doctype:
 					return frappe._dict(stored_row)
-				if fields == ["filled_by", rules.FILLERS_FIELD]:
-					return frappe._dict({"filled_by": stored_filler, rules.FILLERS_FIELD: stored_fillers})
+				if fields == ["name", "filled_by"]:
+					self.assertTrue(for_update)  # TASKS-391 review, finding 6: read under a row lock
+					return frappe._dict({"name": name, "filled_by": stored_filler})
 				if doctype in rules.STATE_FIELD:
 					return frappe._dict({rules.STATE_FIELD[doctype]: "Pending Supervisor", "docstatus": 0})
 				return None
 
 			fake.db.get_value = get_value
 			hook(r, "before_validate")
-		return [
-			c.args
-			for c in fake.db.set_value.call_args_list
-			if c.args[2] != {"autorizacion": None, "signed_by": None}
-		]
+		for values in fake.filler_rows_inserted:
+			self.assertEqual(
+				(values["doctype"], values["parenttype"], values["parent"], values["parentfield"]),
+				("COA Filler", "COA AMB", "COA-1", "fillers"),
+			)
+		return (
+			[
+				c.args
+				for c in fake.db.set_value.call_args_list
+				if c.args[2] != {"autorizacion": None, "signed_by": None}
+			],
+			[(v["idx"], v["user"]) for v in fake.filler_rows_inserted],
+		)
 
 	def test_a_result_row_or_a_customers_row_saved_by_itself_adds_to_the_stored_list(self):
+		"""TASKS-433 item C.8 (decision 498): "adds to the stored list" is a row inserted in the stored table, after
+		the stored rows, unless one names the user already; the old text field is not written."""
 		result_row = {"parent": "COA-1", "parenttype": "COA AMB", "result": "5"}
 		customer_row = {
 			"name": "cust-1",
@@ -307,16 +338,16 @@ class TestEveryFillerSinceDraft(unittest.TestCase):
 			),
 			(rules.note_customer_row, "Customer Item", customer_row, dict(customer_row, customer="CUST-2")),
 		):
-			for stored_fillers, expected in (
-				(A, f"{A}\n{B}"),
-				(None, B),
-				(f"{A}\n{B}", f"{A}\n{B}"),
-				("", B),
+			for stored_fillers, added in (
+				(A, [(2, B)]),
+				(None, [(1, B)]),
+				(f"{A}\n{B}", []),
+				("", [(1, B)]),
 			):
 				with self.subTest(hook=hook.__name__, stored=stored_fillers):
 					self.assertEqual(
 						self.row_hook(hook, row_doctype, sent, in_db, stored_fillers),
-						[("COA AMB", "COA-1", {"filled_by": B, rules.FILLERS_FIELD: expected})],
+						([("COA AMB", "COA-1", {"filled_by": B})], added),
 					)
 
 	def test_a_row_saved_by_itself_keeps_the_stored_filler_of_an_old_certificate(self):
@@ -332,7 +363,7 @@ class TestEveryFillerSinceDraft(unittest.TestCase):
 				None,
 				A,
 			),
-			[("COA AMB", "COA-1", {"filled_by": B, rules.FILLERS_FIELD: f"{A}\n{B}"})],
+			([("COA AMB", "COA-1", {"filled_by": B})], [(1, A), (2, B)]),
 		)
 
 	def test_the_field_is_on_both_certificates_read_only_and_not_copied(self):

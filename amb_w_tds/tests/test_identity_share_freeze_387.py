@@ -396,10 +396,9 @@ class TestCustomersListIsFilling(unittest.TestCase):
 			def get_value(doctype, name, fields, as_dict=False, for_update=False):
 				if doctype == "Customer Item":
 					return frappe._dict(stored_row) if stored_row else None
-				if doctype == "COA AMB" and fields == ["filled_by", rules.FILLERS_FIELD]:
-					return (
-						frappe._dict()
-					)  # TASKS-390: no filler and no one on the stored list before this row
+				if doctype == "COA AMB" and fields == ["name", "filled_by"]:
+					# TASKS-390: no filler before this row; TASKS-433 item C.8: and no filler row stored
+					return frappe._dict(name=name, filled_by=None)
 				if doctype == "COA AMB":
 					return frappe._dict(workflow_state_1=parent_state, docstatus=0)
 				return None
@@ -409,6 +408,8 @@ class TestCustomersListIsFilling(unittest.TestCase):
 				rules.note_customer_row(r, method)
 			except frappe.ValidationError as e:
 				return str(e)
+		# TASKS-433 item C.8 (decision 498): who is added to the certificate's table of fillers (was: to its text)
+		self.rows_inserted = [(v["parenttype"], v["parent"], v["user"]) for v in fake.filler_rows_inserted]
 		return [c.args for c in fake.db.set_value.call_args_list]
 
 	def test_a_customers_row_saved_by_itself_is_filling_or_refused_when_approved(self):
@@ -422,17 +423,21 @@ class TestCustomersListIsFilling(unittest.TestCase):
 		changed = dict(in_db, customer="CUST-2")
 		self.assertEqual(
 			self.row_hook(changed, in_db),
-			[("COA AMB", "COA-1", {"filled_by": THIRD, rules.FILLERS_FIELD: THIRD})],
+			[("COA AMB", "COA-1", {"filled_by": THIRD})],
 		)
+		self.assertEqual(self.rows_inserted, [("COA AMB", "COA-1", THIRD)])
 		self.assertEqual(self.row_hook(dict(in_db), in_db), [])  # unchanged: nothing
+		self.assertEqual(self.rows_inserted, [])
 		self.assertEqual(
 			self.row_hook(in_db, in_db, method="on_trash"),
-			[("COA AMB", "COA-1", {"filled_by": THIRD, rules.FILLERS_FIELD: THIRD})],
+			[("COA AMB", "COA-1", {"filled_by": THIRD})],
 		)
+		self.assertEqual(self.rows_inserted, [("COA AMB", "COA-1", THIRD)])
 		self.assertEqual(
 			self.row_hook(dict(in_db, name=None), None, new=True),
-			[("COA AMB", "COA-1", {"filled_by": THIRD, rules.FILLERS_FIELD: THIRD})],
+			[("COA AMB", "COA-1", {"filled_by": THIRD})],
 		)
+		self.assertEqual(self.rows_inserted, [("COA AMB", "COA-1", THIRD)])
 		self.assertIn(
 			"its customers list cannot be changed", self.row_hook(changed, in_db, parent_state="Approved")
 		)

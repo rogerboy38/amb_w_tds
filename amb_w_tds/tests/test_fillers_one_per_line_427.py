@@ -14,7 +14,7 @@ import frappe
 
 from amb_w_tds import certificate_rules as rules
 from amb_w_tds.patches import t427_fillers_one_per_line as patch
-from amb_w_tds.tests.test_certificate_rules_b1 import row, site
+from amb_w_tds.tests.test_certificate_rules_b1 import row, site, users_of
 from amb_w_tds.tests.test_filler_list_and_share_391 import IN_THE_LIST, save, signed_by
 from amb_w_tds.tests.test_identity_share_freeze_387 import as_sent, run
 from amb_w_tds.tests.test_quality_chain_390 import in_review
@@ -26,7 +26,12 @@ ONE, TWO = "a@example.com", "b@example.com"
 FIELD = rules.FILLERS_FIELD
 
 
-class TestEveryWriteIsOnePerLine(unittest.TestCase):
+class TestTheTextListIsReadAndNoLongerWritten(unittest.TestCase):
+	"""TASKS-433 item C.8 (decision 498). This class pinned that every WRITE of the text list stored one id per line
+	(`fillers_of`, `with_filler`, `set_filled_by`, `_note_filler_on_stored`). The fillers are rows of a table now
+	and the text is never written again; what is pinned here is that the stored text is still READ at every
+	separator, and that each of those former writers leaves it exactly as it is stored."""
+
 	def test_a_list_is_read_at_line_breaks_spaces_tabs_commas_and_semicolons(self):
 		for value in (
 			f"{A}\n{B}",
@@ -39,73 +44,89 @@ class TestEveryWriteIsOnePerLine(unittest.TestCase):
 			f" {A} \n\n {B} \n",
 			f"{A}\n{B}\n{A}",
 		):
-			self.assertEqual(rules.fillers_of(value), [A, B], repr(value))
-		self.assertEqual(rules.fillers_of(None), [])
-		self.assertEqual(rules.fillers_of(" \n "), [])
+			self.assertEqual(list(dict.fromkeys(rules.filler_words(value))), [A, B], repr(value))
+			for user in (A, B):
+				self.assertTrue(rules.is_filler_of(frappe._dict({FIELD: value}), user), repr(value))
+			self.assertFalse(rules.is_filler_of(frappe._dict({FIELD: value}), C), repr(value))
+		self.assertEqual(rules.filler_words(None), [])
+		self.assertEqual(rules.filler_words(" \n "), [])
 
 	def test_two_ids_with_nothing_between_them_are_not_guessed_at_here(self):
-		"""Told apart only by the patch, against the site's users."""
-		self.assertEqual(rules.fillers_of(ONE + TWO), [ONE + TWO])
+		"""Told apart only by the patches, against the site's users."""
+		self.assertEqual(rules.filler_words(ONE + TWO), [ONE + TWO])
 
-	def test_adding_a_filler_writes_one_id_per_line(self):
-		for value in (f"{A} {B}", f"{A},{B}", f"{A}; {B}"):
-			self.assertEqual(rules.with_filler(value, C), f"{A}\n{B}\n{C}")
-			self.assertEqual(rules.with_filler(value, B), f"{A}\n{B}")
+	def test_a_new_filler_is_a_row_and_the_text_stays_as_stored(self):
+		"""Before: adding a filler rewrote the text one id per line. Now the text is not touched and the new filler
+		is one row (after a row for the stored last filler, which the save is about to replace)."""
+		for doctype in BOTH:
+			for value in (f"{A} {B}", f"{A},{B}", f"{A}; {B}"):
+				with self.subTest(doctype=doctype, value=value):
+					s = in_review(doctype, filled_by=B, **{FIELD: value})
+					rows = [frappe._dict(r) for r in s.coa_quality_test_parameter]
+					rows[0].result = "7"
+					d, _now = save(doctype, s, C, coa_quality_test_parameter=rows)
+					self.assertEqual((d.__dict__[FIELD], users_of(d), d.filled_by), (value, [B, C], C))
 
-	def test_a_save_of_the_certificate_stores_the_list_one_per_line(self):
-		"""A stored list with two ids on one line: the next save writes them one per line, whether or not that save
-		names a new filler."""
+	def test_a_save_of_the_certificate_leaves_the_text_as_it_is_stored(self):
+		"""Before: a stored list with two ids on one line was written one per line by the next save, whether or not
+		that save named a new filler. Now no save writes it, whatever the caller sends for it."""
 		for doctype in BOTH:
 			for filling in (False, True):
 				with self.subTest(doctype=doctype, filling=filling):
-					s = in_review(doctype, filled_by=B, fillers=f"{A} {B}")
-					values = {}
+					s = in_review(doctype, filled_by=B, **{FIELD: f"{A} {B}"})
+					values = {FIELD: f"{A}\n{B}"}  # what the old code would have written, sent by the caller
 					if filling:
 						rows = [frappe._dict(r) for r in s.coa_quality_test_parameter]
 						rows[0].result = "7"
-						values = {"coa_quality_test_parameter": rows}
+						values["coa_quality_test_parameter"] = rows
 					d, _now = save(doctype, s, C, **values)
-					expected = [A, B, C] if filling else [A, B]
-					self.assertEqual(d.fillers_since_draft, "\n".join(expected))
-			# also when the stored certificate names no last filler (nothing else touches the list in that save)
-			d, _now = save(doctype, in_review(doctype, filled_by=None, fillers=f"{A}, {B}"), C)
-			self.assertEqual(d.fillers_since_draft, f"{A}\n{B}")
+					self.assertEqual(d.__dict__[FIELD], f"{A} {B}")
+					self.assertEqual(users_of(d), [B, C] if filling else [])
+			# also when the stored certificate names no last filler
+			d, _now = save(doctype, in_review(doctype, filled_by=None, **{FIELD: f"{A}, {B}"}), C)
+			self.assertEqual((d.__dict__[FIELD], users_of(d)), (f"{A}, {B}", []))
 
-	def test_a_row_saved_by_itself_stores_the_list_one_per_line(self):
+	def test_a_row_saved_by_itself_does_not_write_the_text(self):
+		"""Before: it wrote the text one id per line with the session user added. Now it writes `filled_by` only and
+		inserts the rows (the stored last filler, then the session user)."""
 		for doctype in BOTH:
-			with site(user=C) as fake:
-				fake.db.get_value = mock.Mock(return_value=frappe._dict({"filled_by": B, FIELD: f"{A}, {B}"}))
-				rules._note_filler_on_stored(doctype, "COA-1")
-			fake.db.set_value.assert_called_once_with(
-				doctype, "COA-1", {"filled_by": C, FIELD: f"{A}\n{B}\n{C}"}
-			)
-			with site(user=C) as fake:
-				fake.db.get_value = mock.Mock(
-					return_value=frappe._dict({"filled_by": None, FIELD: f"{A} {B}"})
-				)
-				rules._note_filler_on_stored(doctype, "COA-1")
-			fake.db.set_value.assert_called_once_with(
-				doctype, "COA-1", {"filled_by": C, FIELD: f"{A}\n{B}\n{C}"}
-			)
+			for stored_filler, added in ((B, [(1, B), (2, C)]), (None, [(1, C)])):
+				with self.subTest(doctype=doctype, stored_filler=stored_filler), site(user=C) as fake:
+					fake.db.get_value = mock.Mock(
+						side_effect=lambda dt, *a, **k: frappe._dict(name="COA-1", filled_by=stored_filler)
+						if dt == doctype
+						else None
+					)
+					rules._note_filler_on_stored(doctype, "COA-1")
+					fake.db.set_value.assert_called_once_with(doctype, "COA-1", {"filled_by": C})
+					self.assertEqual([(v["idx"], v["user"]) for v in fake.filler_rows_inserted], added)
 
 	def test_a_filler_on_a_line_shared_with_another_cannot_approve(self):
-		"""The rule the list serves: both ids of such a line are fillers."""
+		"""The rule the list serves: both ids of such a line of the old text are fillers."""
 		for doctype in BOTH:
 			for approver in (A, B):
 				with self.subTest(doctype=doctype, approver=approver):
-					s = in_review(doctype, filled_by=C, fillers=f"{A} {B}")
+					s = in_review(doctype, filled_by=C, **{FIELD: f"{A} {B}"})
 					s = signed_by(doctype, s, approver)
 					refusal = run(as_sent(doctype, s, state="Approved"), user=approver)
 					self.assertIn(IN_THE_LIST, refusal or "")
 
-	def test_every_writer_of_the_field_goes_through_the_one_reader(self):
-		"""The field is written in two places of the rules, and nowhere else in the app's code."""
+	def test_the_field_has_no_writer_in_the_apps_code(self):
+		"""Before: "every writer of the field goes through the one reader" (two writers in the rules). Now the field
+		is named in the rules only, and the only value ever put in it is the one it has stored (none on a new
+		certificate); no direct write names it."""
 		import inspect
 
-		self.assertIn("fillers_of(fillers)", inspect.getsource(rules.set_filled_by))
-		self.assertIn("with_filler(fillers, user)", inspect.getsource(rules._note_filler_on_stored))
-		self.assertIn("fillers_of(value)", inspect.getsource(rules.with_filler))
-		writers = []
+		src = inspect.getsource(rules)
+		self.assertEqual(
+			[line.strip() for line in src.splitlines() if re.search(r"setattr\(\w+, FILLERS_FIELD", line)],
+			["setattr(doc, FILLERS_FIELD, before.get(FILLERS_FIELD) if before else None)"],
+		)
+		for writer in (rules.set_filled_by, rules._note_filler_on_stored):
+			self.assertNotIn("FILLERS_FIELD", inspect.getsource(writer).split('"""')[-1], writer.__name__)
+		self.assertNotRegex(src, r"set_value\([^)]*FILLERS_FIELD")
+		self.assertNotRegex(src, r"db_set\([^)]*FILLERS_FIELD")
+		named = []
 		for folder, _dirs, files in os.walk(PKG):
 			if os.sep + "tests" in folder or os.sep + "patches" in folder:
 				continue
@@ -113,8 +134,8 @@ class TestEveryWriteIsOnePerLine(unittest.TestCase):
 				if name.endswith(".py"):
 					with open(os.path.join(folder, name), encoding="utf8", errors="replace") as f:
 						if re.search(r"fillers_since_draft|FILLERS_FIELD", f.read()):
-							writers.append(os.path.relpath(os.path.join(folder, name), PKG))
-		self.assertEqual(writers, ["certificate_rules.py"])
+							named.append(os.path.relpath(os.path.join(folder, name), PKG))
+		self.assertEqual(named, ["certificate_rules.py"])
 
 
 USERS = {ONE, TWO, "Administrator", A, B}

@@ -212,7 +212,13 @@ class TestWhatNeedsNoReason(unittest.TestCase):
 		"""It never released a lot (TASKS-384 B3) and its cancel touches none: no reason."""
 		d = cert("COA AMB2", "Approved", "Approved", docstatus=2, before_docstatus=1)
 		d.revert_product_quality_status = mock.Mock()
-		self.assertFalse(hasattr(amb2.COAAMB2, "before_cancel"))
+		# TASKS-433 item C.8 (decision 498): it has a `before_cancel` now, the lock's, which only puts the stored
+		# filler rows back; it asks no reason and no role (before: the class had no `before_cancel` at all)
+		self.assertIs(amb2.COAAMB2.before_cancel, amb2.ApprovedLock.before_cancel)
+		self.assertEqual(
+			inspect.getsource(amb2.ApprovedLock.before_cancel).split('"""')[-1].strip(),
+			"certificate_rules.keep_stored_fillers(self)",
+		)
 		with mock.patch.object(amb2.frappe, "msgprint", mock.Mock()):
 			refusal, fake = run(d, ("on_cancel",))
 		self.assertIsNone(refusal)

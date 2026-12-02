@@ -147,6 +147,10 @@ class COAAMB(ApprovedLock, Document):
         Manager on every path (`cancel_role`; only the built-in Administrator is exempt)."""
         cancel_role.refuse_unless_quality_manager(self)
         certificate_rules.refuse_withdrawal_without_reason(self, self.get("batch_reference"))
+        # TASKS-433 item C.8 (decision 498): a cancel runs no `before_validate`, and the framework writes the rows a
+        # cancel carries; the filler rows a caller sent with it are replaced by the stored ones here (an amendment
+        # starts from the cancelled certificate's stored rows).
+        certificate_rules.keep_stored_fillers(self)
 
     def on_cancel(self):
         """On cancel actions"""

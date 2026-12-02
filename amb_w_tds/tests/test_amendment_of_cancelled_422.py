@@ -24,7 +24,7 @@ from amb_w_tds.tests.test_amend_keeps_fillers_and_variant_sales_397 import (
 	stored_after_insert,
 	to_review_and_ask,
 )
-from amb_w_tds.tests.test_certificate_rules_b1 import _throw, cert, row, stored
+from amb_w_tds.tests.test_certificate_rules_b1 import _throw, cert, listed, row, stored
 from amb_w_tds.tests.test_filler_list_and_share_391 import IN_THE_LIST
 from amb_w_tds.tests.test_identity_share_freeze_387 import WORKFLOW_OF, _workflows, as_sent
 
@@ -214,7 +214,7 @@ class TestTheFillersOfTheOriginalStayBarred(unittest.TestCase):
 			with self.subTest(doctype=doctype):
 				d = amendment(doctype)
 				self.assertIsNone(insert(d))
-				self.assertEqual((d.filled_by, d.fillers_since_draft), (D, f"{A}\n{B}\n{D}"))
+				self.assertEqual((d.filled_by, listed(d)), (D, f"{A}\n{B}\n{D}"))
 				s = stored_after_insert(doctype, d)
 				s.update(autorizacion=d.autorizacion, coa_number=d.coa_number, name=AMENDMENT)
 				for filler in (A, B):

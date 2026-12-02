@@ -24,7 +24,15 @@ from amb_w_tds import certificate_rules as rules
 from amb_w_tds import hooks
 from amb_w_tds import item_variant_sales as ivs
 from amb_w_tds.amb_w_tds.doctype.coa_amb2 import coa_amb2 as amb2
-from amb_w_tds.tests.test_certificate_rules_b1 import cert, row, stored
+from amb_w_tds.tests.test_certificate_rules_b1 import (
+	cert,
+	listed,
+	row,
+	rows_from_text,
+	sent_list,
+	stored,
+	users_of,
+)
 from amb_w_tds.tests.test_filler_list_and_share_391 import (
 	IN_THE_LIST,
 	LAST_FILLER,
@@ -43,16 +51,43 @@ NOT_READ = "which cannot be read, so it is not known who filled it"
 
 @contextmanager
 def originals_site(user, originals):
-	"""The 387 site, plus the stored certificates an amendment may name (`originals`: name -> stored fields)."""
+	"""The 387 site, plus the stored certificates an amendment may name (`originals`: name -> stored fields).
+
+	TASKS-433 item C.8 (decision 498): an original names its fillers as before, one id per line under
+	`rules.FILLERS_FIELD`; here they are that original's stored ROWS (read by `get_all`), and its old text field
+	is empty, unless the original says `old_text` (a certificate filled before the table existed)."""
 	with site387(user=user) as fake:
 		plain = fake.db.get_value
+		plain_get_all = fake.get_all
 
 		def get_value(doctype, name=None, fields=None, *a, **k):
 			if doctype in rules.STATE_FIELD and fields == FIELDS and name in originals:
-				return frappe._dict(originals[name])
+				return frappe._dict(
+					{
+						"filled_by": originals[name].get("filled_by"),
+						rules.FILLERS_FIELD: originals[name].get("old_text"),
+					}
+				)
 			return plain(doctype, name, fields, *a, **k)
 
+		def get_all(doctype, filters=None, pluck=None, **kw):
+			if doctype == rules.FILLER_ROW_DOCTYPE and filters["parent"] in originals:
+				assert (
+					filters["parenttype"] in rules.STATE_FIELD
+					and filters["parentfield"] == rules.FILLERS_TABLE
+				)
+				assert kw.get("order_by") == "idx asc", kw
+				rows = originals[filters["parent"]].get("rows")
+				rows = (
+					rows_from_text(originals[filters["parent"]].get(rules.FILLERS_FIELD))
+					if rows is None
+					else rows
+				)
+				return [frappe._dict({f: r.get(f) for f in kw["fields"]}) for r in rows]
+			return plain_get_all(doctype, filters=filters, pluck=pluck, **kw)
+
 		fake.db.get_value = mock.Mock(side_effect=get_value)
+		fake.get_all = get_all
 		yield fake
 
 
@@ -80,7 +115,9 @@ def stored_after_insert(doctype, d):
 	"""The amendment as the database holds it after its insert."""
 	s = stored(doctype, "Draft", [row("r1", "5"), row("r2", "6")], filled_by=d.filled_by, signed_by=None)
 	s.update(batch_reference="LOT-1", amended_from=d.amended_from)
-	s[rules.FILLERS_FIELD] = d.fillers_since_draft
+	s[rules.FILLERS_TABLE] = [
+		frappe._dict(r, name=f"filler-{i}") for i, r in enumerate(rules.filler_rows(d), 1)
+	]
 	return s
 
 
@@ -102,7 +139,7 @@ class TestAnAmendKeepsTheFillerList(unittest.TestCase):
 				d = amendment(doctype)
 				refusal, _site = insert(d, B, {"COA-0": {"filled_by": B, rules.FILLERS_FIELD: f"{A}\n{B}"}})
 				self.assertIsNone(refusal)
-				self.assertEqual((d.filled_by, d.fillers_since_draft), (B, f"{A}\n{B}"))
+				self.assertEqual((d.filled_by, listed(d)), (B, f"{A}\n{B}"))
 				refusal = to_review_and_ask(doctype, stored_after_insert(doctype, d), A, by=B)
 				self.assertIn(IN_THE_LIST, refusal or "")
 				self.assertNotIn(LAST_FILLER, refusal)
@@ -117,7 +154,7 @@ class TestAnAmendKeepsTheFillerList(unittest.TestCase):
 				with self.subTest(doctype=doctype, original=original):
 					d = amendment(doctype)
 					self.assertIsNone(insert(d, D, {"COA-0": original})[0])
-					self.assertEqual((d.filled_by, d.fillers_since_draft), (D, f"{A}\n{D}"))
+					self.assertEqual((d.filled_by, listed(d)), (D, f"{A}\n{D}"))
 					refusal = to_review_and_ask(doctype, stored_after_insert(doctype, d), A, by=D)
 					self.assertIn(IN_THE_LIST, refusal or "")
 
@@ -138,17 +175,17 @@ class TestAnAmendKeepsTheFillerList(unittest.TestCase):
 				d = amendment(doctype)
 				insert(d, D, {"COA-0": {"filled_by": A, rules.FILLERS_FIELD: A}})
 				s = change_and_set_back(doctype, stored_after_insert(doctype, d), B)
-				self.assertEqual((s.filled_by, s[rules.FILLERS_FIELD]), (B, f"{A}\n{D}\n{B}"))
+				self.assertEqual((s.filled_by, listed(s)), (B, f"{A}\n{D}\n{B}"))
 
 	def test_the_original_is_read_from_the_database_not_from_the_form(self):
 		"""The form's Amend may carry a copied `fillers_since_draft` / `filled_by` (or a caller may type them): both
 		are replaced by what the original stores. The read names this doctype, the original and the two fields."""
 		for doctype in BOTH:
 			with self.subTest(doctype=doctype):
-				d = amendment(doctype, filled_by=C, **{rules.FILLERS_FIELD: f"{C}\nsomeone"})
+				d = amendment(doctype, filled_by=C, **sent_list(f"{C}\nsomeone"))
 				refusal, fake = insert(d, D, {"COA-0": {"filled_by": A, rules.FILLERS_FIELD: B}})
 				self.assertIsNone(refusal)
-				self.assertEqual((d.filled_by, d.fillers_since_draft), (D, f"{B}\n{A}\n{D}"))
+				self.assertEqual((d.filled_by, listed(d)), (D, f"{B}\n{A}\n{D}"))
 				fake.db.get_value.assert_any_call(doctype, "COA-0", FIELDS, as_dict=True)
 
 	def test_the_maker_is_added_only_if_the_insert_fills(self):
@@ -156,7 +193,7 @@ class TestAnAmendKeepsTheFillerList(unittest.TestCase):
 			with self.subTest(doctype=doctype):
 				d = cert(doctype, new=True, amended_from="COA-0", rows=[])
 				self.assertIsNone(insert(d, D, {"COA-0": {"filled_by": A, rules.FILLERS_FIELD: A}})[0])
-				self.assertEqual((d.filled_by, d.fillers_since_draft), (None, A))
+				self.assertEqual((d.filled_by, listed(d)), (None, A))
 
 	def test_an_original_that_cannot_be_read_refuses_the_save(self):
 		for doctype in BOTH:
@@ -173,10 +210,10 @@ class TestAnAmendKeepsTheFillerList(unittest.TestCase):
 	def test_a_duplicate_starts_empty_and_reads_no_original(self):
 		for doctype in BOTH:
 			with self.subTest(doctype=doctype):
-				d = cert(doctype, new=True, filled_by=A, **{rules.FILLERS_FIELD: f"{A}\n{B}"})
+				d = cert(doctype, new=True, filled_by=A, **sent_list(f"{A}\n{B}"))
 				refusal, fake = insert(d, C, {"COA-0": {"filled_by": A, rules.FILLERS_FIELD: A}})
 				self.assertIsNone(refusal)
-				self.assertEqual((d.filled_by, d.fillers_since_draft), (C, C))
+				self.assertEqual((d.filled_by, listed(d)), (C, C))
 				self.assertNotIn(
 					FIELDS, [c.args[2] for c in fake.db.get_value.call_args_list if len(c.args) > 2]
 				)
@@ -187,13 +224,13 @@ class TestAnAmendKeepsTheFillerList(unittest.TestCase):
 		for doctype in BOTH:
 			with self.subTest(doctype=doctype):
 				s = stored(doctype, "Draft", [row("r1", "5")], filled_by=D, amended_from="COA-0")
-				s[rules.FILLERS_FIELD] = f"{A}\n{D}"
+				s[rules.FILLERS_TABLE] = rows_from_text(f"{A}\n{D}")
 				d = as_sent(doctype, s, amended_from="COA-7")
 				with originals_site(D, {"COA-7": {"filled_by": B, rules.FILLERS_FIELD: B}}) as fake:
 					with mock.patch.object(amb2, "refuse_taking_rows_of_approved", lambda d: None):
 						d.before_validate()
 					d.validate()
-				self.assertEqual(d.fillers_since_draft, f"{A}\n{D}")
+				self.assertEqual(listed(d), f"{A}\n{D}")
 				self.assertNotIn(
 					FIELDS, [c.args[2] for c in fake.db.get_value.call_args_list if len(c.args) > 2]
 				)
@@ -206,7 +243,7 @@ class TestAnAmendKeepsTheFillerList(unittest.TestCase):
 			with self.subTest(doctype=doctype):
 				d = amendment(doctype)
 				insert(d, D, {"COA-0": {"filled_by": B, rules.FILLERS_FIELD: B}})
-				self.assertEqual(rules.fillers_of(d.fillers_since_draft), [B, D])
+				self.assertEqual(users_of(d), [B, D])
 				s = stored_after_insert(doctype, d)
 				self.assertIn(IN_THE_LIST, to_review_and_ask(doctype, s, B, by=C) or "")
 				self.assertIn(LAST_FILLER, to_review_and_ask(doctype, s, D, by=C) or "")
@@ -216,7 +253,7 @@ class TestAnAmendKeepsTheFillerList(unittest.TestCase):
 			with self.subTest(doctype=doctype, named="an empty one"):
 				d = amendment(doctype)
 				insert(d, D, {"COA-0": {"filled_by": None, rules.FILLERS_FIELD: None}})
-				self.assertEqual(rules.fillers_of(d.fillers_since_draft), [D])  # as a Duplicate made by D
+				self.assertEqual(users_of(d), [D])  # as a Duplicate made by D
 
 	def test_amended_from_is_the_frameworks_read_only_no_copy_field_on_both(self):
 		for folder, doctype in (("coa_amb", "COA AMB"), ("coa_amb2", "COA AMB2")):

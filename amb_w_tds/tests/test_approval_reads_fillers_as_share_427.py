@@ -5,6 +5,11 @@ together read as one word) while the share asked `is_filler_of`. A stored list t
 then let that same filler approve. Both now ask `certificate_rules.is_filler_of`; the approval keeps its own
 refusal text.
 
+TASKS-433 item C.8 (decision 498): the list is the table of filler rows now (tested in `test_filler_table_433`).
+What this file calls "the stored list" is the OLD TEXT FIELD, which both rules still read, through the same one
+reader: a word of it that is a user's id, in any case and behind any separator, names that user. Two ids run
+together, and a word that only contains an id, name nobody any more (the ruling removed that branch and its doubt).
+
 The certificates and the stand-in site are those of `test_quality_chain_390` and `test_who_shares_427`: one save as
 the framework runs it before the write (`before_validate`, then `validate`), on a site whose users are named."""
 
@@ -26,21 +31,24 @@ IN_THE_LIST = (
 	"a person who changed none of them must approve it."
 )
 LAST_FILLER = "you entered or changed its results last"
-# stored lists that name A otherwise than as a line of its own (B is the last filler in each)
+# stored old texts that name A otherwise than as a line of its own (B is the last filler in each)
 NOT_ONE_PER_LINE = {
-	"two ids run together": A + B,
-	"run together, the other way": f"{B}{A}",
-	"three run together, in the middle": f"{B}{A}{GONE}",
 	"another case": f"{A.upper()}\n{B}",
 	"a vertical bar between two ids": f"{A}|{B}",
 	"a vertical bar and spaces": f"{B} | {A.title()}",
 }
+# TASKS-433 item C.8 (decision 498): these named A before (the "ids run together" branch); now they name nobody
+RUN_TOGETHER = {
+	"two ids run together": A + B,
+	"run together, the other way": f"{B}{A}",
+	"three run together, in the middle": f"{B}{A}{GONE}",
+}
 
 
 def approve(doctype, user, fillers, filled_by=B, users=USERS):
-	"""`user` signs and approves a certificate in review whose stored list is `fillers`.
-	-> (the refusal or None, what was asked about users, the document)."""
-	before = in_review(doctype, filled_by=filled_by, fillers=fillers, signed_by=user)
+	"""`user` signs and approves a certificate in review whose stored OLD TEXT list is `fillers` (it has no filler
+	rows). -> (the refusal or None, what was asked about users, the document)."""
+	before = in_review(doctype, filled_by=filled_by, signed_by=user, **{rules.FILLERS_FIELD: fillers})
 	d = as_sent(doctype, before, state="Approved")
 	refusal, asked = attempt(d, user, users=users)
 	return refusal, asked, d
@@ -55,9 +63,17 @@ class TestAStoredListThatIsNotOnePerLine(unittest.TestCase):
 					self.assertIn(IN_THE_LIST, refusal or "")
 					self.assertNotIn(LAST_FILLER, refusal)
 
+	def test_ids_run_together_name_nobody_any_more(self):
+		"""Decision 498: before, A was refused by each of these values; the branch that read them is gone."""
+		for doctype in BOTH:
+			for how, fillers in RUN_TOGETHER.items():
+				with self.subTest(doctype=doctype, how=how):
+					refusal, asked, d = approve(doctype, A, fillers)
+					self.assertEqual((refusal, asked, d.approved_by), (None, [], A))
+
 	def test_a_person_who_filled_nothing_still_approves(self):
 		for doctype in BOTH:
-			for how, fillers in NOT_ONE_PER_LINE.items():
+			for how, fillers in {**NOT_ONE_PER_LINE, **RUN_TOGETHER}.items():
 				with self.subTest(doctype=doctype, how=how):
 					refusal, asked, d = approve(doctype, C, fillers)
 					self.assertIsNone(refusal)
@@ -68,17 +84,20 @@ class TestAStoredListThatIsNotOnePerLine(unittest.TestCase):
 
 	def test_the_same_value_refuses_the_share_and_the_approval_to_the_same_user(self):
 		"""The meeting point: for every stored value and every user, the two rules give one answer."""
-		values = [*NOT_ONE_PER_LINE.values(), f"{A}\n{B}", B, f"x{A}", f"{GONE}\n{B}", None]
+		values = [*NOT_ONE_PER_LINE.values(), *RUN_TOGETHER.values()]
+		values += [f"{A}\n{B}", B, f"x{A}", f"{GONE}\n{B}", None]
 		for fillers in values:
 			for user in (A, C):
 				with self.subTest(fillers=fillers, user=user):
-					shared, _asked = attempt(by_the_form(approved(fillers=fillers, filled_by=B)), user, USERS)
+					shared, _asked = attempt(
+						by_the_form(approved(filled_by=B, fillers_since_draft=fillers)), user, USERS
+					)
 					refused, _asked, _d = approve("COA AMB", user, fillers)
 					self.assertEqual(SHARE_REFUSED in (shared or ""), IN_THE_LIST in (refused or ""))
 					self.assertEqual(shared is None, refused is None)
 
 	def test_the_refusal_is_the_approvals_own_text(self):
-		refusal, _asked, _d = approve("COA AMB", A, A + B)
+		refusal, _asked, _d = approve("COA AMB", A, f"{A}|{B}")
 		self.assertIn("COA AMB COA-1 cannot be approved: " + IN_THE_LIST, refusal)
 		self.assertNotIn("shared", refusal)
 
@@ -113,22 +132,26 @@ class TestWhatDidNotChange(unittest.TestCase):
 		long = f"x{A}"
 		for doctype in BOTH:
 			refusal, asked, _d = approve(doctype, A, f"{long}\n{B}", users=(*USERS, long))
-			self.assertEqual((refusal, asked), (None, [long]))
+			self.assertEqual(
+				(refusal, asked), (None, [])
+			)  # TASKS-433 item C.8: no user is looked up any more
 			self.assertIn(IN_THE_LIST, approve(doctype, long, f"{long}\n{B}", users=(*USERS, long))[0] or "")
 
-	def test_the_doubt_goes_against_the_approval_as_against_the_share(self):
-		"""A word that is no user of the site and contains the approver's id refuses the approval (two ids run
-		together cannot be told from one id of a user who is gone): the share's rule, now the approval's too."""
-		refusal, asked, _d = approve("COA AMB", A, f"x{A}\n{B}")
-		self.assertIn(IN_THE_LIST, refusal or "")
-		self.assertEqual(asked, [f"x{A}"])
+	def test_a_word_that_only_contains_the_approvers_id_names_nobody(self):
+		"""TASKS-433 item C.8 (decision 498; review of TASKS-427, finding 3). Before: "the doubt goes against the
+		approval as against the share", a word that was no user of the site and contained the approver's id refused
+		the approval. Now such a word is not that user: the approval passes, and no user is looked up."""
+		refusal, asked, d = approve("COA AMB", A, f"x{A}\n{B}")
+		self.assertEqual((refusal, asked, d.approved_by), (None, [], A))
 
-	def test_the_writers_of_the_list_still_read_it_line_by_line(self):
-		"""Only the question "is this user a filler" changed its reader; what is stored is `fillers_of`'s."""
-		self.assertEqual(rules.fillers_of(f"{A}|{B}"), [f"{A}|{B}"])
-		self.assertEqual(rules.with_filler(f"{A}\n{B}", C), f"{A}\n{B}\n{C}")
+	def test_the_old_text_has_one_reader_and_no_writer(self):
+		"""Before: the writers (`fillers_of`, `with_filler`) read the text line by line while the question "is this
+		user a filler" had its own reader. Now nothing writes the text, and that one reader is all that reads it."""
+		self.assertFalse(hasattr(rules, "fillers_of"))
+		self.assertFalse(hasattr(rules, "with_filler"))
 		stored = frappe._dict(filled_by=None, fillers_since_draft=f"{A}|{B}")
 		self.assertTrue(rules.is_filler_of(stored, B))
+		self.assertEqual(rules.filler_words(f"{A}|{B}"), [A, B])
 
 
 if __name__ == "__main__":

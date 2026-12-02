@@ -26,8 +26,9 @@ from types import SimpleNamespace
 
 import frappe
 from frappe import _, _dict
-from frappe.utils import cint, cstr, flt, get_datetime, getdate, nowdate
+from frappe.utils import cint, cstr, flt, get_datetime, getdate, now_datetime, nowdate
 
+from amb_w_tds import filler_role
 from amb_w_tds.quality_vocabulary import RESULT_TO_LOT_STATUS
 
 # The workflow state field of each certificate type (the two workflows are fixtures; not changed here).
@@ -66,12 +67,23 @@ CUSTOMERS_TABLE = "custom_coa_customers"
 # TASKS-387 (decision 321): who last drew or changed the signature. Written by the server, never taken from the caller.
 SIGNER_FIELD = "signed_by"
 # TASKS-390 (decision 337), TASKS-391 (decision 340): everyone who changed what the certificate certifies (its
-# results, its customers list, its lot, product or specification) in the certificate's whole life, one user id per
-# line (a Small Text field on both certificates; read-only, no copy). Written by the server, never taken from the
-# caller; none of them may approve. `filled_by` stays the LAST of them. The list is never emptied: entering Draft
-# again (Return for correction, the Reject, a Reopen) keeps it. A Duplicate is a new certificate and starts its own;
-# an amendment starts from its original's stored list and stored `filled_by` (TASKS-397, decision 349).
-# The fieldname is kept from 13.12.23 (a rename would be a column rename for no behaviour); its label says "(all)".
+# results, its customers list, its lot, product or specification) in the certificate's whole life. Written by the
+# server, never taken from the caller; none of them may approve or share. `filled_by` stays the LAST of them. The
+# list is never emptied: entering Draft again (Return for correction, the Reject, a Reopen) keeps it. A Duplicate
+# is a new certificate and starts its own; an amendment starts from its original's stored rows and stored
+# `filled_by` (TASKS-397, decision 349).
+#
+# TASKS-433 item C.8 (decision 498): the list is a child table of users, `fillers` (rows of `COA Filler`), on both
+# certificates: one row per user, written at that user's FIRST fill and never changed afterwards (`user`; `role`,
+# see `filler_role.held_now`; `filled_on`, the time of that save). The rule stays per person: a row's role exempts nobody.
+FILLERS_TABLE = "fillers"
+FILLER_ROW_DOCTYPE = "COA Filler"
+# The old text list (13.12.23 to 13.12.35: one user id per line). It stays in both DocTypes, read-only and hidden,
+# and NO code writes a value into it any more: a stored certificate keeps the value it has (every save writes the
+# stored value back, whatever the caller sent), a new certificate is stored with none, and the patch
+# `t433_fillers_to_rows` copies its ids into rows without touching it. It is still READ: an id that is one of its
+# words counts as a filler (`is_filler_of`), so that nobody on it becomes free to approve or share before, without
+# or despite the patch.
 FILLERS_FIELD = "fillers_since_draft"
 
 # TASKS-387 (decision 321): what the certificate is FOR. A change of any of them in Draft or Validated is filling
@@ -335,35 +347,44 @@ def filling_changes(doc):
 	return changes
 
 
-def fillers_of(value):
-	"""The users of a stored `fillers_since_draft` value, in their order, each once (empty lines dropped).
-
-	TASKS-427 item B.7.1 (decision 471): the list is stored one user id per line, at every write (`with_filler`,
-	`set_filled_by`, `_note_filler_on_stored`: each writes what this function reads, joined by line breaks). A
-	stored value that separates two ids by a space, a tab, a comma or a semicolon instead of a line break is read
-	as the two ids it holds (a user id contains none of those), so the next write stores them one per line, and
-	neither of the two may approve. Two ids with NOTHING between them cannot be told apart here; the patch
-	`amb_w_tds.patches.t427_fillers_one_per_line` splits those that are stored, against the site's users."""
-	return list(dict.fromkeys(cstr(value).replace(",", "\n").replace(";", "\n").split()))
+def filler_rows(source):
+	"""The rows of the table "Filled By (all)" that `source` (a document, or a stored one as a dict) carries."""
+	return list((source.get(FILLERS_TABLE) if source else None) or [])
 
 
-def with_filler(value, user):
-	"""`fillers_since_draft` with `user` added at the end (once)."""
-	users = fillers_of(value)
-	return "\n".join(users if user in users else [*users, user])
+def _same_user(a, b):
+	"""Two user ids name the same user: compared without regard to case or to spaces around them (the database
+	compares a user's id without regard to case, so two ids that differ only so are one User)."""
+	a, b = cstr(a).strip().casefold(), cstr(b).strip().casefold()
+	return bool(a) and a == b
+
+
+def _listed(rows, user):
+	"""True when a row of `rows` names `user` (the row's `user`: an id, never a full name)."""
+	return any(_same_user(row.get("user"), user) for row in rows or [])
+
+
+def _with_filler_row(rows, user, role=None, filled_on=None):
+	"""`rows` with one more row for `user`, unless a row names that user already or `user` is empty. A user is
+	listed once, at the first fill: a later fill adds nothing and changes nothing of the row."""
+	user = cstr(user).strip()
+	if user and not _listed(rows, user):
+		rows.append({"user": user, "role": role or None, "filled_on": filled_on or None})
+	return rows
 
 
 def fillers_of_original(doc):
-	"""TASKS-397 (decision 349): the list a new amendment starts from: its original's stored `fillers_since_draft`
-	with the original's stored `filled_by` added, read from the database (never from the form, which may carry a
-	copied or typed value). `amended_from` is the framework's field (read-only and no copy in both DocTypes, set by
-	Amend); the framework itself refuses, in the same insert, an amendment whose original is not cancelled
-	(`Document.validate_amended_from`), but it does not check that the cancelled certificate named is the one being
-	amended: read-only and no copy hold in the form only, and an insert over the API may name any cancelled
-	certificate. TASKS-397 review, finding 2: such an insert starts from THAT certificate's fillers, so it is no
-	weaker than a Duplicate (which starts from no one, as ruled) and no stronger; the new certificate is named as an
-	amendment of the certificate it names, so the swap shows. When the original cannot be read the save is refused,
-	rather than start the amendment with an empty list."""
+	"""TASKS-397 (decision 349): the rows a new amendment starts from: its original's stored filler rows (each
+	with the user, role and time it has there), then a row for each id of the original's old text list and for the
+	original's stored `filled_by` that no row names yet (role and time empty: not recorded). All read from the
+	database, never from the form, which may carry copied or typed rows. `amended_from` is the framework's field
+	(read-only and no copy in both DocTypes, set by Amend); the framework itself refuses, in the same insert, an
+	amendment whose original is not cancelled (`Document.validate_amended_from`), but it does not check that the
+	cancelled certificate named is the one being amended: read-only and no copy hold in the form only, and an
+	insert over the API may name any cancelled certificate. TASKS-397 review, finding 2: such an insert starts from
+	THAT certificate's fillers, so it is no weaker than a Duplicate (which starts from no one, as ruled) and no
+	stronger; the new certificate is named as an amendment of the certificate it names, so the swap shows. When the
+	original cannot be read the save is refused, rather than start the amendment with an empty list."""
 	original = frappe.db.get_value(
 		doc.doctype, doc.get("amended_from"), ["filled_by", FILLERS_FIELD], as_dict=True
 	)
@@ -374,10 +395,64 @@ def fillers_of_original(doc):
 			).format(_(doc.doctype), doc.name or "", doc.get("amended_from")),
 			title=_("Original not found"),
 		)
-	fillers = cstr(original.get(FILLERS_FIELD))
-	if original.get("filled_by"):
-		fillers = with_filler(fillers, original.get("filled_by"))
-	return fillers
+	rows = []
+	for row in frappe.get_all(
+		FILLER_ROW_DOCTYPE,
+		filters={"parent": doc.get("amended_from"), "parenttype": doc.doctype, "parentfield": FILLERS_TABLE},
+		fields=["user", "role", "filled_on"],
+		order_by="idx asc",
+	):
+		_with_filler_row(rows, row.get("user"), row.get("role"), row.get("filled_on"))
+	for user in (*filler_words(original.get(FILLERS_FIELD)), original.get("filled_by")):
+		_with_filler_row(rows, user)
+	return rows
+
+
+def _row_values(row):
+	"""A stored filler row as plain values, its name and the framework's own columns included."""
+	return dict(row.as_dict()) if callable(getattr(row, "as_dict", None)) else dict(row)
+
+
+def _put_filler_rows(doc, rows):
+	"""Make `rows` (plain values) the document's filler rows, replacing whatever it carried. A row that has a name
+	is the stored row of that name (written back as it is); one without is inserted by this save."""
+	if _description(doc.doctype):
+		doc.set(FILLERS_TABLE, [dict(row) for row in rows])
+	else:  # a document built without the database (a test): the rows as plain values
+		doc.__dict__[FILLERS_TABLE] = [_dict(row) for row in rows]
+
+
+def keep_stored_fillers(doc):
+	"""TASKS-433 item C.8 (decision 498): THE TABLE CANNOT BE WRITTEN BY A CALLER. A save of a document replaces its
+	child rows by the ones it carries, so the rows a caller sends are never kept: they are replaced here, before
+	any rule reads them, by the rows the certificate starts this save from, read from the database:
+
+	- a stored certificate: its stored rows, as the framework loaded them before the save (`get_doc_before_save`),
+	  each under its own name, in their order, with every value they have;
+	- a new amendment: its original's rows (`fillers_of_original`);
+	- any other new certificate (a Duplicate, an insert that carries rows): none.
+
+	So a row removed, added or altered by the caller, a row of another certificate named in this one's table, and
+	rows sent in another order all come to nothing. The old text field is put back the same way (the stored value;
+	none on a new certificate): no caller and no code writes a value into it.
+
+	Called first in `before_validate` (every insert, save and submit, the workflow's actions and `set_value`
+	included, also when the caller skips `validate`), again by `set_filled_by` in `validate` (which then adds the
+	server's own row), and in `before_cancel` and `before_update_after_submit` of both certificates (a cancel and
+	a save of a submitted certificate run no `before_validate`; the framework skips these two events when the
+	caller, which is then server code, asks it to skip validation).
+
+	Returns the rows it put, as a new list of plain values."""
+	before = _before(doc)
+	if before:
+		rows = [_row_values(row) for row in filler_rows(before)]
+	elif doc.get("amended_from"):
+		rows = fillers_of_original(doc)
+	else:
+		rows = []
+	_put_filler_rows(doc, rows)
+	setattr(doc, FILLERS_FIELD, before.get(FILLERS_FIELD) if before else None)
+	return rows
 
 
 # TASKS-422 item A: what a new amendment never takes over from its cancelled original. The form's Amend copies every
@@ -403,8 +478,8 @@ def start_amendment(doc):
 	Draft to Cancelled") as soon as the number no longer stops the save. The state is emptied here and the framework
 	writes the workflow's first state (`validate_workflow`: an empty state becomes `states[0]`).
 
-	The fillers list is not touched: an amendment starts from its original's stored list (`fillers_of_original`,
-	decision 349). Its number is its own (`set_number`). A stored amendment is not judged again."""
+	The fillers are not this function's: an amendment starts from its original's stored rows (`keep_stored_fillers`,
+	`fillers_of_original`, decision 349). Its number is its own (`set_number`). A stored amendment is not judged again."""
 	if not is_new_amendment(doc):
 		return
 	for field in AMENDMENT_STARTS_WITHOUT:
@@ -435,31 +510,35 @@ def set_filled_by(doc):
 	the server fills in from the specification (`fill_customers`) do not name the maker by themselves. A certificate
 	without test rows cannot be approved, and whoever adds them becomes the filler, so this changes no approval.
 
-	TASKS-390 (decision 337), TASKS-391 (decision 340): `fillers_since_draft` holds every user named so in this way
-	in the certificate's whole life: the stored list, never emptied (a save that enters Draft again, by Return for
-	correction, the Reject or a Reopen, keeps it; the one who returns or rejects changes nothing, so is not added for
-	that), with the session user added when this save changes what the certificate certifies. A new certificate
-	starts from nothing (a Duplicate, which may carry a copied value), except an amendment (TASKS-397, decision 349):
-	it starts from its original's stored list and stored `filled_by` (`fillers_of_original`), so whoever filled the
-	original stays barred from approving the amendment. A value sent by the caller is replaced, as for `filled_by`.
+	TASKS-390 (decision 337), TASKS-391 (decision 340), TASKS-433 item C.8 (decision 498): the table "Filled By
+	(all)" holds every user named so in this way in the certificate's whole life, one row per user. This save
+	starts from the STORED rows (`keep_stored_fillers`: never the rows the caller sent; never emptied, so a save
+	that enters Draft again, by Return for correction, the Reject or a Reopen, keeps them, and the one who returns
+	or rejects changes nothing, so is not added for that). When this save changes what the certificate certifies,
+	the session user gets a row, unless one names that user already: with the role held now (`filler_role.held_now`) and the
+	time of this save. A later fill by the same user adds no row and changes none. In that same save the stored
+	`filled_by`, when it is ANOTHER user and no row names them, gets a row too, before the session user's (TASKS-391
+	review, finding 1: a certificate stored before the list existed carries only `filled_by`, and that user is
+	about to be replaced there); its role and time are not known and stay empty. A save that fills nothing writes no row at all, so the share and the Reject of an
+	Approved certificate need none and write none.
+
+	A new certificate starts from no rows (a Duplicate, whatever rows it carries), except an amendment (TASKS-397,
+	decision 349): it starts from its original's stored rows and stored `filled_by` (`fillers_of_original`), so
+	whoever filled the original stays barred from approving the amendment.
 
 	Returns what made the session user the filler (`filling_changes`), empty when nobody was named by this save."""
 	before = _before(doc)
 	changes = filling_changes(doc)
-	fillers = cstr(before.get(FILLERS_FIELD)) if before else ""
-	if not before and doc.get("amended_from"):
-		fillers = fillers_of_original(doc)
-	if before and before.get("filled_by"):
-		# TASKS-391 review, finding 1: the stored `filled_by` is a user who changed the certificate, so it is in the
-		# list too (decision 340: every filler of the certificate's whole life). A certificate stored before the list
-		# existed (13.12.23) carries only `filled_by`; without this, its filler would drop out at the next filling.
-		fillers = with_filler(fillers, before.get("filled_by"))
+	rows = keep_stored_fillers(doc)
 	if changes:
+		if before and not _same_user(before.get("filled_by"), frappe.session.user):
+			_with_filler_row(rows, before.get("filled_by"))
 		doc.filled_by = frappe.session.user
-		fillers = with_filler(fillers, frappe.session.user)
+		if not _listed(rows, frappe.session.user):
+			_with_filler_row(rows, frappe.session.user, filler_role.held_now(doc.doctype), now_datetime())
+		_put_filler_rows(doc, rows)
 	else:
 		doc.filled_by = before.get("filled_by") if before else None
-	setattr(doc, FILLERS_FIELD, "\n".join(fillers_of(fillers)) or None)
 	return changes
 
 
@@ -548,18 +627,29 @@ def refuse_identity_change_in_review(doc):
 
 def _note_filler_on_stored(parenttype, parent):
 	"""For a row saved by itself (the two row hooks below): the session user becomes the stored certificate's
-	`filled_by` and is added to its stored `fillers_since_draft` (TASKS-390, decision 337), in one write, in the
-	same transaction as the row."""
+	`filled_by` and, unless a stored row names that user already, gets a row in its stored table "Filled By (all)"
+	(TASKS-390, decision 337; TASKS-433 item C.8, decision 498), in the same transaction as the row. The stored
+	`filled_by` this replaces gets a row first when none names that user (role and time empty: not recorded).
+
+	The rows are inserted directly (no save of the certificate, which may not be saved from inside a row's own
+	save; no event of the filler row runs, and its user is not checked as a link: it is the session user). The old
+	text field is not written. A certificate that is not stored gets nothing."""
 	user = frappe.session.user
 	# TASKS-391 review: read under a row lock (finding 6) and keep the stored `filled_by` in the list (finding 1).
-	stored = (
-		frappe.db.get_value(parenttype, parent, ["filled_by", FILLERS_FIELD], as_dict=True, for_update=True)
-		or {}
-	)
-	fillers = cstr(stored.get(FILLERS_FIELD))
-	if stored.get("filled_by"):
-		fillers = with_filler(fillers, stored.get("filled_by"))
-	frappe.db.set_value(parenttype, parent, {"filled_by": user, FILLERS_FIELD: with_filler(fillers, user)})
+	stored = frappe.db.get_value(parenttype, parent, ["name", "filled_by"], as_dict=True, for_update=True)
+	if not stored:
+		return
+	place = {"parent": parent, "parenttype": parenttype, "parentfield": FILLERS_TABLE}
+	rows = frappe.get_all(FILLER_ROW_DOCTYPE, filters=place, fields=["user", "idx"], order_by="idx asc")
+	last = max([cint(row.get("idx")) for row in rows], default=0)
+	new = []
+	if not _same_user(stored.get("filled_by"), user) and not _listed(rows, stored.get("filled_by")):
+		_with_filler_row(new, stored.get("filled_by"))
+	if not _listed([*rows, *new], user):
+		_with_filler_row(new, user, filler_role.held_now(parenttype), now_datetime())
+	for idx, row in enumerate(new, last + 1):
+		frappe.get_doc({"doctype": FILLER_ROW_DOCTYPE, **place, "idx": idx, **row}).db_insert()
+	frappe.db.set_value(parenttype, parent, {"filled_by": user})
 
 
 def note_filler_of_row(doc, method=None):
@@ -698,7 +788,9 @@ def is_share(doc):
 #   (`evaluate_overall_result`), and the `status` of each test row (written by the evaluation and by
 #   `evaluate_formula_parameters`, never read by them);
 # - what this save writes from the stored certificate whatever the caller sends: `filled_by` (`set_filled_by`: the
-#   results, customers and identity are unchanged, so the stored one), `approved_by` / `approval_date`
+#   results, customers and identity are unchanged, so the stored one), the old text list of fillers
+#   (`keep_stored_fillers`: the stored one; the table of fillers IS compared, after the stored rows were put back
+#   in it, so it never differs), `approved_by` / `approval_date`
 #   (`set_approval`: the stored ones), `signed_by` (`set_signed_by`: the signature is unchanged, so the stored one).
 # Everything else is compared, the framework's `name`, `owner`, `creation`, `idx`, and each row's `idx`, `parent`,
 # `parentfield`, `parenttype`, `owner` and `creation` included. The QR token and the shared PDF are written in
@@ -884,7 +976,7 @@ def _first_difference_at_share(doc, before, refetched=False):
 # made by Sales or the Director, or by the Quality Manager as their delegate: WHICH ROLES is the workflow's business
 # (the roles of that transition, shipped in `fixtures/workflow.json`; the framework offers and checks the action by
 # them). What is refused here, to every role and on every path, is the share by a FILLER of the certificate: a user
-# whose id is on its stored list "Filled By (all)" (`fillers_since_draft`) or is its stored `filled_by`.
+# who is the `user` of a row of its stored table "Filled By (all)", or is its stored `filled_by`.
 #
 # The share asks nothing about the signature: who drew it (`signed_by`) is judged at Quality's final approval only
 # (`refuse_unless_approvable`), and whoever shares need not be that person.
@@ -893,18 +985,23 @@ def _first_difference_at_share(doc, before, refetched=False):
 # (`refuse_unless_approvable` exempts nobody either), and a caller that skips the permission checks is judged like
 # any other: this is a rule of the certificate, not a permission.
 #
-# HOW THE LIST IS READ HERE (it is written one user id per line; this reader does not change how): a user is on the
-# list when their id (compared without regard to case) is one of its words, the words being what stands between
-# line ends, spaces, tabs, commas, semicolons and vertical bars; OR when a word that is NOT a user of the site
-# contains their id: two ids written with nothing between them are no user's id, and each of the two is then read
-# as on the list. A word that is a user's own id is that user only, also when it contains another user's id. The
-# doubt goes against the share: a word that is no user of the site (ids run together, or the id of a user since
-# renamed or deleted) and contains the id of the one who shares refuses that share.
+# WHO IS A FILLER (TASKS-433 item C.8, decision 498; one reader, `is_filler_of`, for the share and for the final
+# approval). The rule is PER PERSON: a user is a filler of a certificate when their id is
+#   - its `filled_by`, or
+#   - the `user` of one of its filler rows (the id; never a full name, never the row's role), or
+#   - a word of its old text list (`FILLERS_FIELD`: what a certificate filled before the table existed carries
+#     until, and after, the patch has copied it into rows; the words are what stands between line ends, spaces,
+#     tabs, commas, semicolons and vertical bars),
+# each compared without regard to case. The roles the user holds now, and the role a row records, are not read:
+# no role exempts a filler. A row holds one id, so nothing is read as "two ids run together" any more, and a word
+# that merely CONTAINS a user's id names nobody (review of TASKS-427, finding 3: the old doubt refused a person
+# whose id was part of another's).
 FILLER_LIST_SEPARATORS = (",", ";", "|")
 
 
 def filler_words(value):
-	"""The words of a stored filler list: what stands between line ends, spaces, tabs and `FILLER_LIST_SEPARATORS`."""
+	"""The words of an old text list of fillers: what stands between line ends, spaces, tabs and
+	`FILLER_LIST_SEPARATORS`."""
 	text = cstr(value)
 	for separator in FILLER_LIST_SEPARATORS:
 		text = text.replace(separator, " ")
@@ -912,24 +1009,19 @@ def filler_words(value):
 
 
 def is_filler_of(stored, user):
-	"""True when `user` is a filler of the stored certificate `stored`: its `filled_by`, or on its list
-	`fillers_since_draft` as read above. One query, and only for a word of the list that contains the user's id
-	without being it (is that word a user of the site?)."""
-	me = cstr(user).strip().casefold()
-	if not me or not stored:
+	"""True when `user` is a filler of the certificate `stored` (see above): its `filled_by`, the `user` of one of
+	its filler rows, or a word of its old text list. No query."""
+	if not cstr(user).strip() or not stored:
 		return False
-	if cstr(stored.get("filled_by")).strip().casefold() == me:
+	if _same_user(stored.get("filled_by"), user) or _listed(filler_rows(stored), user):
 		return True
-	words = filler_words(stored.get(FILLERS_FIELD))
-	if any(word.casefold() == me for word in words):
-		return True
-	return any(me in word.casefold() and not frappe.db.exists("User", word) for word in words)
+	return any(_same_user(word, user) for word in filler_words(stored.get(FILLERS_FIELD)))
 
 
 def refuse_share_by_filler(doc):
 	"""TASKS-427 item B.1 (decisions 467 and 478): the share of a customer certificate is refused to a filler of it
-	(see above). Judged on the STORED certificate (what the caller sends for the two fields is not read) and for the
-	session user. Called from `refuse_changes_at_share`, so in `before_validate`, which runs for every submit, also
+	(see above). Judged on the STORED certificate (what the caller sends for the rows and the two fields is not
+	read) and for the session user. Called from `refuse_changes_at_share`, so in `before_validate`, which runs for every submit, also
 	when `validate` is skipped: the workflow's action (the form, `frappe.model.workflow.apply_workflow`, a bulk
 	workflow action), `frappe.client.submit`, a save that carries docstatus 1, a bulk submit. A document that is not
 	being shared in this save is not judged (`is_share`)."""
@@ -1407,10 +1499,10 @@ def refuse_unless_approvable(doc):
 			),
 		)
 	# TASKS-390 (decision 337), TASKS-391 (decision 340): not only the last filler; everyone who ever filled it.
-	# Review of TASKS-427, finding 2: the list is read here as the share reads it (`is_filler_of`: without regard
-	# to case, "|" separates too, and two ids run together are both on the list), so that a stored value which
-	# refuses the share to a filler refuses the approval to that filler as well. The doubt goes against the
-	# approval, as it goes against the share.
+	# Review of TASKS-427, finding 2: read here as the share reads it (`is_filler_of`), so that what refuses the
+	# share to a filler refuses the approval to that filler as well. TASKS-433 item C.8 (decision 498): the rows
+	# judged are the STORED ones plus the server's own addition in this save (`set_filled_by` ran before this);
+	# what the caller sent in the table was replaced. Per person: no role held now or then is read.
 	if is_filler_of(doc, frappe.session.user):
 		_refuse(
 			doc,
@@ -2049,6 +2141,9 @@ def before_validate(doc):
 	"""TASKS-387: called by `before_validate` of both certificates, after the Approved lock. `before_validate` runs
 	for every save and submit, also when the caller skips `validate`."""
 	start_amendment(doc)  # TASKS-422 item A: before every other rule reads the state or the signature
+	# TASKS-433 item C.8 (decision 498): the rows of fillers a caller sent are replaced by the stored ones, before
+	# any rule reads or compares them
+	keep_stored_fillers(doc)
 	if is_new_amendment(doc) and doc.name:
 		# review finding 7: `before_save` (where `set_number` is called) is skipped under `ignore_validate`; the
 		# amendment's own name exists here already (the framework names a new document before `before_validate`)

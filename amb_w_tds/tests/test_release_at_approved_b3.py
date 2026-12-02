@@ -18,7 +18,11 @@ from amb_w_tds import certificate_rules as rules
 from amb_w_tds.amb_w_tds.api import batch_picker
 from amb_w_tds.amb_w_tds.doctype.coa_amb import coa_amb as amb
 from amb_w_tds.amb_w_tds.doctype.coa_amb2 import coa_amb2 as amb2
-from amb_w_tds.tests.test_certificate_rules_b1 import GIVEN_REASON, every_withdrawal_has_a_reason
+from amb_w_tds.tests.test_certificate_rules_b1 import (
+	GIVEN_REASON,
+	a_fill_records_no_role_and_the_time_now,
+	every_withdrawal_has_a_reason,
+)
 
 CLASSES = {"COA AMB": amb.COAAMB, "COA AMB2": amb2.COAAMB2}
 BOTH = ("COA AMB", "COA AMB2")
@@ -173,6 +177,7 @@ def site(
 			# for the site without it
 			stack.enter_context(every_withdrawal_has_a_reason())
 		stack.enter_context(mock.patch.object(rules, "nowdate", lambda: "2026-11-26"))
+		stack.enter_context(a_fill_records_no_role_and_the_time_now())  # TASKS-433 item C.8
 		stack.enter_context(mock.patch.object(frappe, "throw", _throw))
 		for module in (rules, amb, amb2):
 			stack.enter_context(mock.patch.object(module, "_", lambda s: s))

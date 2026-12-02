@@ -217,6 +217,20 @@ class ApprovedLock:
                 title=_("Approved certificate"),
             )
 
+    def before_cancel(self):
+        """TASKS-433 item C.8 (decision 498): a cancel runs no `before_validate`, and the framework writes the child
+        rows a cancel carries. The filler rows a caller sent with it are replaced by the stored ones
+        (`certificate_rules.keep_stored_fillers`). COA AMB has its own `before_cancel`, which does the same."""
+        certificate_rules.keep_stored_fillers(self)
+
+    def before_update_after_submit(self):
+        """TASKS-433 item C.8 (decision 498): a save of a submitted certificate runs no `before_validate` either. The
+        framework then refuses a table whose NUMBER of rows changed and a row whose fields differ from the stored row
+        OF THAT NAME, but not a row of another certificate named in this one's table with that row's own values,
+        which the write would move here, off the certificate it belongs to. The filler rows are replaced by this
+        certificate's stored ones before that check, so no such row is ever written."""
+        certificate_rules.keep_stored_fillers(self)
+
     def before_discard(self):
         """Review of TASKS-425 item D: the framework's Discard sets docstatus 2 by `db_set` and runs no validate and
         no cancel hook; this is the one event it runs before the write. An Approved certificate, and one in the

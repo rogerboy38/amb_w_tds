@@ -6,7 +6,10 @@
 - The share asks nothing about the signature: a person who did not draw it shares; the signer is still asked at
   Quality's final approval.
 - Nobody is exempt, the built-in Administrator included.
-- How the stored list is read: one id per line, and every other separator; two ids run together are read as both.
+- How the stored list is read. TASKS-433 item C.8 (decision 498): the list is the table of filler rows; `approved`
+  below names a certificate's fillers one id per line and stores them as its ROWS. The old text field is still
+  read (`TestHowTheListIsRead`): one id per line, and every other separator, without regard to case. Two ids run
+  together are no longer read as both, and a word that only contains a user's id names nobody (decision 498).
 
 The stand-in site and the certificates are those of `test_identity_share_freeze_387` (the share as the form's
 workflow action sends it and as a direct submit sends it). WHICH ROLES are offered the action is the workflow
@@ -22,7 +25,7 @@ import frappe
 
 from amb_w_tds import certificate_rules as rules
 from amb_w_tds.amb_w_tds.doctype.coa_amb2 import coa_amb2 as amb2
-from amb_w_tds.tests.test_certificate_rules_b1 import row, stored
+from amb_w_tds.tests.test_certificate_rules_b1 import filler_row, row, rows_from_text, stored
 from amb_w_tds.tests.test_identity_share_freeze_387 import (
 	APPROVER,
 	FILLER,
@@ -40,8 +43,9 @@ SAVE = ("before_validate", "validate")
 
 
 def attempt(doc, user, users=(), steps=SAVE):
-	"""One submit of `doc` by `user` on a site whose users are `users` (asked only about a word of the filler list
-	that contains the user's id without being it). -> (the refusal or None, what was asked about users)."""
+	"""One submit of `doc` by `user` on a site whose users are `users`. -> (the refusal or None, what was asked
+	about users: nothing, since TASKS-433 item C.8; before, a word of the filler list that contained the user's id
+	without being it was looked up)."""
 	asked = []
 	with site387(user=user) as fake:
 		plain = fake.db.exists
@@ -63,8 +67,11 @@ def attempt(doc, user, users=(), steps=SAVE):
 
 
 def approved(fillers=None, filled_by=FILLER, **kw):
-	"""A stored Approved COA AMB, filled by `filled_by`, with the stored list `fillers`, signed by the approver."""
-	return approved_doc(filled_by=filled_by, fillers_since_draft=fillers, **kw)
+	"""A stored Approved COA AMB, filled by `filled_by`, signed by the approver, whose fillers are `fillers` (one
+	id per line): they are its stored ROWS (TASKS-433 item C.8), and its old text field is empty unless `kw` says
+	otherwise."""
+	kw.setdefault("fillers_since_draft", None)
+	return approved_doc(filled_by=filled_by, fillers=rows_from_text(fillers), **kw)
 
 
 def by_the_form(before):
@@ -157,10 +164,16 @@ class TestEveryPathToTheSharedState(unittest.TestCase):
 		self.assertIn(REFUSED, refusal or "")
 
 	def test_what_the_caller_sends_for_the_two_fields_is_not_read(self):
-		"""A direct submit that empties the list and names another filler: the STORED certificate is judged."""
-		d = share(approved(fillers=f"{INSPECTOR}\n{FILLER}"), fillers_since_draft=None, filled_by=THIRD)
+		"""A direct submit that empties the list and names another filler: the STORED certificate is judged.
+		TASKS-433 item C.8: "the list" is the rows (sent emptied, or with a row added) and the old text field."""
+		d = share(
+			approved(fillers=f"{INSPECTOR}\n{FILLER}"), fillers=[], fillers_since_draft=None, filled_by=THIRD
+		)
 		self.assertIn(REFUSED, attempt(d, INSPECTOR)[0] or "")
-		d = share(approved(fillers=FILLER), fillers_since_draft=SALES, filled_by=SALES)
+		before = approved(fillers=FILLER)
+		d = share(
+			before, fillers=[*before.fillers, filler_row(SALES)], fillers_since_draft=SALES, filled_by=SALES
+		)
 		self.assertIsNone(attempt(d, SALES)[0])  # and a sent list makes nobody a filler
 
 	def test_who_shares_is_judged_before_what_is_shared(self):
@@ -231,22 +244,35 @@ class TestHowTheListIsRead(unittest.TestCase):
 		self.assertTrue(self.on_the_list(self.A, f" {self.A.title()} "))
 		self.assertTrue(self.on_the_list(None, self.A.upper(), filled_by=self.A))
 
-	def test_two_ids_run_together_are_both_on_the_list(self):
-		"""The word is no user of the site, and it contains the id: each of the two is read as on the list."""
+	def test_two_ids_run_together_name_neither(self):
+		"""TASKS-433 item C.8 (decision 498): the "ids run together" branch is gone. Before, a word that was no user
+		of the site and contained the id put each of the two on the list; now such a word names nobody (the patch
+		`t433_fillers_to_rows` splits what can be split, against the site's users, into one row per id)."""
 		users = (self.A, self.B, self.C)
-		for value in (self.A + self.B, f"{self.C}\n{self.A}{self.B}", self.A + self.B + self.C):
+		for value in (self.A + self.B, self.A + self.B + self.C):
 			with self.subTest(value=value):
-				self.assertTrue(self.on_the_list(value, self.A, users))
-				self.assertTrue(self.on_the_list(value, self.B, users))
-		self.assertFalse(self.on_the_list(self.A + self.B, self.C, users))
-		self.assertTrue(self.on_the_list(self.A + self.B + self.C, self.B, users))  # in the middle too
+				for user in users:
+					self.assertFalse(self.on_the_list(value, user, users))
+		value = f"{self.C}\n{self.A}{self.B}"
+		self.assertTrue(self.on_the_list(value, self.C, users))  # the word that is an id still names its user
+		self.assertFalse(self.on_the_list(value, self.A, users))
+		self.assertFalse(self.on_the_list(value, self.B, users))
 
 	def test_an_id_that_contains_another_users_id_is_that_user_only(self):
 		long, short = "xuser.a", "user.a"
 		self.assertFalse(self.on_the_list(long, short, users=(long, short)))
 		self.assertTrue(self.on_the_list(long, long, users=(long, short)))
-		# the doubt goes against the share: a word that is no user of the site and contains the id
-		self.assertTrue(self.on_the_list(long, short, users=(short,)))
+		# TASKS-433 item C.8 (decision 498; review of TASKS-427, finding 3): the old doubt is gone. Before, a word
+		# that was no user of the site and contained the id refused that user; now it names nobody but itself.
+		self.assertFalse(self.on_the_list(long, short, users=(short,)))
+
+	def test_no_user_of_the_site_is_looked_up(self):
+		with mock.patch.object(rules, "frappe", mock.Mock()) as fake:
+			fake.db.exists.side_effect = AssertionError("not asked")
+			fake.db.get_value.side_effect = AssertionError("not asked")
+			for value in ("xuser.a", "user.auser.b", "user.a|user.b"):
+				rules.is_filler_of(frappe._dict(filled_by=None, fillers_since_draft=value), "user.a")
+		self.assertNotIn("exists", inspect.getsource(rules.is_filler_of))
 
 	def test_nothing_is_read_from_the_site_when_no_word_contains_the_id(self):
 		with mock.patch.object(rules, "frappe", mock.Mock()) as fake:

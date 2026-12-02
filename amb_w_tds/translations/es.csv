@@ -100,3 +100,7 @@
 "The server would refuse this action, so it is not offered here. Nothing was changed.","El servidor rechazaría esta acción, por lo que no se ofrece aquí. No se cambió nada.",""
 "The server would refuse this approval, so it is not offered here. Nothing was changed.","El servidor rechazaría esta aprobación, por lo que no se ofrece aquí. No se cambió nada.",""
 "Final approval","Aprobación final",""
+"A row of the table Filled By (all) is written by the certificate's own save only: it cannot be added, changed, renamed or removed by itself.","Una fila de la tabla Llenado por (todos) la escribe únicamente el guardado del propio certificado: no se puede agregar, cambiar, renombrar ni quitar por sí sola.",""
+"Filled By (all)","Llenado por (todos)",""
+"Filled By (all), old list","Llenado por (todos), lista anterior",""
+"Filled On","Llenado el",""
