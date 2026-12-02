@@ -1407,7 +1407,11 @@ def refuse_unless_approvable(doc):
 			),
 		)
 	# TASKS-390 (decision 337), TASKS-391 (decision 340): not only the last filler; everyone who ever filled it.
-	if frappe.session.user in fillers_of(doc.get(FILLERS_FIELD)):
+	# Review of TASKS-427, finding 2: the list is read here as the share reads it (`is_filler_of`: without regard
+	# to case, "|" separates too, and two ids run together are both on the list), so that a stored value which
+	# refuses the share to a filler refuses the approval to that filler as well. The doubt goes against the
+	# approval, as it goes against the share.
+	if is_filler_of(doc, frappe.session.user):
 		_refuse(
 			doc,
 			_(
