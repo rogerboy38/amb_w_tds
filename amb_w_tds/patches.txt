@@ -88,3 +88,10 @@ amb_w_tds.patches.v13_11_2_bom_amend_counter
 # stored with two ids on one line are split against the site's users (never guessed; what cannot be split is left
 # and named). Its count query is in the patch's text; with a count of 0 it writes nothing.
 amb_w_tds.patches.t427_fillers_one_per_line
+
+# TASKS-433 item C.8 (decision 498): the fillers of both certificates are rows of the table "Filled By (all)". Each
+# stored text list (and stored last filler) is copied into rows, split as B.7.1 splits, against the site's users;
+# an id that is no User gets a row as stored and its certificate is named. It reads the NEW child table, so it runs
+# after the model sync, and after the B.7.1 patch above. Its count query is in the patch's text; with a count of 0,
+# or on a site without the columns, it writes nothing. The text field itself is never written.
+amb_w_tds.patches.t433_fillers_to_rows
