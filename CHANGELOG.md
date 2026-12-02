@@ -1,5 +1,12 @@
 # Changelog
 
+## 13.12.37 — 2026-12
+
+**No migrate is needed for item D.2 alone:** no DocType, fixture or patch changed. Then a backend restart (web + workers: Python code changed). No form script or translation changed, so no `clear-cache` for this item. TASKS-437, item D.2; one commit.
+
+### Item D.2: every workflow role held, on the filler row (decision 515)
+A new row of "Filled By (all)" records in `role` every role the user held at the first fill, of those the certificate type's active workflow names, each once, in the order of the workflow's transition rows (not the order of the user's roles), joined by ", "; it stays empty when the user holds none of them. With the shipped workflows that order is Quality User, Quality Manager, Sales Manager, Marketing Manager on COA AMB (longest value "Quality User, Quality Manager, Sales Manager, Marketing Manager", 63 characters) and Quality User, Quality Manager on COA AMB2 (29 characters). The column holds 140 characters (a Data field without a length of its own); a value that would be longer, possible only with a site's own workflow that names many roles, is cut after the last whole role that fits and ends with ", …", so a fill never fails on it. Rows already written keep what they hold (one role, or none), and the patch `t433_fillers_to_rows` is unchanged (it writes no role). It is still a record: the rule stays per person, and a role in a row exempts nobody. The field's description on the form still says "The first role"; it is corrected with the next DocType change. Tests: `tests/test_filler_roles_all_437.py`, `tests/test_filler_table_433.py`.
+
 ## 13.12.36 — 2026-12
 
 **`bench --site <site> migrate`, once:** it creates one new child DocType (`COA Filler`), adds two Table fields (`fillers`, on COA AMB and on COA AMB2) and four fields on TDS Settings (a section and three Data fields), and runs one patch (`amb_w_tds.patches.t433_fillers_to_rows`; its count query is in the patch's text, it prints the count first and with a count of 0 it writes nothing; on a site without the old columns it reads nothing and writes nothing). Then a backend restart (web + workers: new doc events in `hooks.py`, and the workers run the post job) and `clear-cache` (the two certificate form scripts and the Spanish translations changed). No fixture record changed. Install the code and the migrate together: until the migrate has run, a result or customers row saved by itself fails, because the row table does not exist yet. TASKS-433, items C.4, C.6, C.7, C.8 and C.10; each is one commit or a few.
