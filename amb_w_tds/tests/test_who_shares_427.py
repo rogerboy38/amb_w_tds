@@ -203,7 +203,7 @@ class TestEveryPathToTheSharedState(unittest.TestCase):
 
 
 class TestHowTheListIsRead(unittest.TestCase):
-	A, B, C = "ana@example.test", "beto@example.test", "caro@example.test"
+	A, B, C = "user.a", "user.b", "user.c"
 
 	def on_the_list(self, value, user, users=(), filled_by=None):
 		with mock.patch.object(rules, "frappe", mock.Mock()) as fake:
@@ -223,7 +223,7 @@ class TestHowTheListIsRead(unittest.TestCase):
 				self.assertEqual(rules.filler_words(value), [self.A, self.B, self.C])
 				for user in (self.A, self.B, self.C):
 					self.assertTrue(self.on_the_list(f" {value} ", user))
-				self.assertFalse(self.on_the_list(value, "dora@example.test"))
+				self.assertFalse(self.on_the_list(value, "user.d"))
 
 	def test_the_case_of_an_id_does_not_hide_a_filler(self):
 		# the word is a user of the site as written, so only the comparison without case finds the filler
@@ -242,7 +242,7 @@ class TestHowTheListIsRead(unittest.TestCase):
 		self.assertTrue(self.on_the_list(self.A + self.B + self.C, self.B, users))  # in the middle too
 
 	def test_an_id_that_contains_another_users_id_is_that_user_only(self):
-		long, short = "joana@example.test", "ana@example.test"
+		long, short = "xuser.a", "user.a"
 		self.assertFalse(self.on_the_list(long, short, users=(long, short)))
 		self.assertTrue(self.on_the_list(long, long, users=(long, short)))
 		# the doubt goes against the share: a word that is no user of the site and contains the id
