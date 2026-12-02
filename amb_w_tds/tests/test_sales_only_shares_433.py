@@ -387,6 +387,45 @@ class TestWhatTheShareMayChangeIsJudgedBeforeThisRule(unittest.TestCase):
 		self.assertIn("refuse_changes_at_share(doc)", inspect.getsource(rules.before_validate))
 		self.assertIn("_first_difference_at_share", inspect.getsource(rules.refuse_changes_at_share))
 
+	def test_the_rule_is_the_last_function_at_before_validate(self):
+		"""Review of TASKS-433, finding 10: the position of the hook, pinned. The controller's own `before_validate`
+		(the Approved lock, what the share may change) is run by the framework before every hook; of the hooks,
+		this rule is the LAST. So the controller's own refusals and the three hooks before it speak first: they
+		judge the document, for every user alike, and write nothing outside it, and a restricted user who saves an
+		Approved certificate is told the lock's sentence, one who saves a Draft with a row without parameter is told
+		that row's, as any user would be. Only a save that is otherwise in order is told that this user may only
+		share. Nothing of a refused save is kept wherever the rule stands: the position decides which sentence is
+		read, and a change of it is a decision, not a side effect."""
+		hooks = importlib.import_module("amb_w_tds.hooks")
+		self.assertEqual(
+			hooks.doc_events["COA AMB"]["before_validate"],
+			[
+				"amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_taking_rows_of_approved",
+				"amb_w_tds.result_rows.refuse_rows_without_parameter",
+				"amb_w_tds.certificate_rules.keep_fetched_text_as_text",
+				PATH + "before_validate",
+			],
+		)
+		# the three before it write nothing outside the document they judge
+		for path in hooks.doc_events["COA AMB"]["before_validate"][:-1]:
+			module, name = path.rsplit(".", 1)
+			src = inspect.getsource(getattr(importlib.import_module(module), name))
+			for write in (
+				"set_value",
+				"db_set",
+				".save(",
+				".insert(",
+				"db_insert",
+				"db_update",
+				"enqueue",
+				"sql(",
+			):
+				self.assertNotIn(write, src, (name, write))
+		# at the other events of a change the rule is the first or the only function
+		for event, paths in hooks.doc_events["COA AMB"].items():
+			if event != "before_validate" and PATH + "refuse" in paths:
+				self.assertEqual(paths[0], PATH + "refuse", event)
+
 	def test_the_framework_runs_the_controllers_method_before_the_hooks(self):
 		src = inspect.getsource(Document.hook)
 		self.assertLess(

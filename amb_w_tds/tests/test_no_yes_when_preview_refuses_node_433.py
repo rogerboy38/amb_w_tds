@@ -274,6 +274,28 @@ class FormBase:
 				self.assertEqual(out["calls"], [FOR_ACTION, WITHDRAW])
 				self.assertEqual((out["hidden"], out["reloads"]), (True, 1))
 
+	def test_held_rows_refuse_an_approval_only(self):
+		"""Review of TASKS-433, finding 15: `preview_refuses` reads `held_rows` for the final approval and for no
+		other kind. A withdrawal's answer carries none today; one that did (a Reject of a certificate with a row
+		graded Held is a withdrawal the server carries out) must still be asked its reason."""
+		held = ["Appearance", "Odour"]
+		out = self.form(withdrawal(held_rows=held), action="Reject", press="primary", typed="the wrong lot")
+		self.assertFalse(out["refuses"])
+		self.assertEqual(len(out["dialogs"]), 1)
+		dialog = out["dialogs"][0]
+		self.assertEqual((dialog["primary"], dialog["secondary"]), ("Reject", "Do not withdraw"))
+		self.assertEqual([f["fieldname"] for f in dialog["fields"]], ["what", "reason"])
+		self.assertIn(GIVE_THE_REASON, dialog["fields"][0]["options"])
+		self.assertNotIn(NOT_OFFERED["withdrawal"], dialog["fields"][0]["options"])
+		self.assertEqual(out["calls"], [FOR_ACTION, WITHDRAW])
+		# an action without a preview that carried the key goes on
+		out = self.form({"kind": None, "action": "Review", "held_rows": held}, action="Review")
+		self.assertEqual((out["resolved"], out["dialogs"], out["refuses"]), (True, [], False))
+		# and the same rows on an approval do refuse it
+		out = self.form(approval(held_rows=held, becomes=None, outcome=None))
+		self.assertTrue(out["refuses"])
+		self.only_close(out, "approval")
+
 	# --- every other action, and a preview that cannot be read -------------------------------------------------
 
 	def test_an_action_without_a_preview_goes_on_as_before(self):
