@@ -9,7 +9,9 @@ row to the database directly or inside the certificate's save, where the framewo
 
 So every event of a row that DOES run is somebody writing a row by itself (an insert, a save, a submit, a save of
 a submitted row, a cancel, a Discard, a delete or a rename of the row over the API), and each is refused here, in
-ANY state of the row and of its certificate: who counts as a filler is never changed that way.
+ANY state of the row and of its certificate: who counts as a filler is never changed that way. The exception is
+`before_naming` / `autoname`, which the framework runs on each row when its certificate is INSERTED (naming of the
+rows); this class defines neither (second read of TASKS-433, finding 6).
 
 Review of TASKS-433, finding 2: the first four events below did not cover a row that is already submitted (the
 framework runs `before_validate` for a save and a submit only): such a row could be moved to another certificate

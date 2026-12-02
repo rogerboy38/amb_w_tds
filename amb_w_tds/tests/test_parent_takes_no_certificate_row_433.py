@@ -319,6 +319,29 @@ class TestTheFrameworkWritesRowsByNameWithoutTheirEvents(unittest.TestCase):
 		)
 
 
+class TestTheNamingEventsOfARowAreHookedNowhere(unittest.TestCase):
+	"""Second read, finding 6: at a parent's insert the framework names each row with `naming.set_new_name`, which
+	runs the ROW's `before_naming` and `autoname`. Nothing of this app stands on those two events of a row DocType,
+	so the row rules still run only when a row is written by itself."""
+
+	def test_the_framework_runs_them_on_each_row_at_an_insert(self):
+		from frappe.model import naming
+
+		self.assertIn('doc.run_method("before_naming")', inspect.getsource(naming.set_new_name))
+		self.assertIn('doc.run_method("autoname")', inspect.getsource(naming.set_new_name))
+		self.assertIn("set_new_name(d)", inspect.getsource(Document.set_new_name))
+
+	def test_no_hook_and_no_controller_method_on_them(self):
+		from amb_w_tds.amb_w_tds.doctype.coa_filler import coa_filler
+
+		hooks = importlib.import_module("amb_w_tds.hooks")
+		for doctype in rows.ROW_DOCTYPES:
+			events = hooks.doc_events.get(doctype, {})
+			self.assertEqual({"before_naming", "autoname"} & set(events), set(), doctype)
+		for name in ("before_naming", "autoname"):
+			self.assertNotIn(name, vars(coa_filler.COAFiller))
+
+
 class TestAParentTakesNoRowOfACertificate(unittest.TestCase):
 	def test_another_document_takes_no_row_of_a_certificate(self):
 		"""Scenario (b) of the finding: a Batch AMB, an SPC Batch Record, an Item, a specification, and scenario

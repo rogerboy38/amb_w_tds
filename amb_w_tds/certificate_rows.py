@@ -15,11 +15,23 @@ and `Customer Item` (ERPNext: its Promotional Scheme; here also an Item and a sp
 `COA Quality Test Parameter`, `COA Preservative` and `COA Filler` are carried by the two certificates only. A row
 of any other parent is not judged here.
 
-WHEN A CERTIFICATE WRITES ITS OWN ROWS none of this runs. The framework's `Document.insert` and
+WHEN A CERTIFICATE WRITES ITS OWN ROWS none of the row rules runs. The framework's `Document.insert` and
 `Document.update_child_table` write a parent's rows with `db_insert` / `db_update`, and every `run_method` of
 `frappe/model/document.py` is called on the document being saved itself, never on one of its rows (pinned on the
-framework's source by the tests). So an event of a row is always somebody writing that row by itself, the
-certificate's own save, share, cancel and Reject are not touched, and nothing is asked twice.
+framework's source by the tests). One exception, in `frappe/model/naming.py`: at a parent's INSERT,
+`Document.set_new_name` names each row with `naming.set_new_name`, which runs that ROW's `before_naming` and
+`autoname`. No rule of this module, and no hook of this app, is registered on those two events of a row DocType,
+so the certificate's own save, share, cancel and Reject are not touched, and nothing is asked twice: every event
+a rule here stands on is somebody writing that row by itself.
+
+A ROW TAKEN BY ANOTHER PARENT'S SAVE (review of TASKS-433, second read, finding 1) is the path the row rules cannot
+see: a parent's save points every row it carries at itself and writes it by name, running no event of the row.
+That path is closed by `refuse_taking_rows`, a doc event of every PARENT (see its text).
+
+A PARENTTYPE IS COMPARED AS THE DATABASE COMPARES IT (second read, finding 2): case-, accent- and
+trailing-space-blind (`certificate_rules.certificate_type`). A row sent with "coa amb" or "COA AMB " as its
+parenttype is refused first (`refuse_misspelled_parenttype`); a stored one is judged as a row of that
+certificate.
 
 THE RULE HERE (finding 1, decision 494): the user who may only share a customer certificate
 (`sales_only_shares.restricted_role`) writes none of its rows by itself. Refused with that rule's own sentence, as a
