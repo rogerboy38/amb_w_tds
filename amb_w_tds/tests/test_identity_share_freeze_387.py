@@ -602,7 +602,7 @@ class TestTheShareFreezesTheCertificate(unittest.TestCase):
 	def test_each_group_is_refused_by_name(self):
 		for what, values in self.GROUPS.items():
 			with self.subTest(what):
-				refusal = run(share(**copy.deepcopy(values)), user=FILLER)
+				refusal = run(share(**copy.deepcopy(values)), user=THIRD)
 				self.assertIn("it is shared exactly as it was approved, and this save changes", refusal or "")
 				self.assertIn(self.EXPECTED.get(what, f"field {next(iter(values))}"), refusal)
 				self.assertIn("Nothing was shared", refusal)
@@ -612,13 +612,13 @@ class TestTheShareFreezesTheCertificate(unittest.TestCase):
 			with self.subTest(field):
 				d = share()
 				d.coa_quality_test_parameter[1][field] = "changed"
-				refusal = run(d, user=FILLER)
+				refusal = run(d, user=THIRD)
 				self.assertIn(f"table coa_quality_test_parameter, row 2 (r2): field {field}", refusal or "")
 
 	def test_an_evaluated_field_keeps_its_own_message(self):
 		d = share()
 		d.coa_quality_test_parameter[0].result = "7"
-		self.assertIn("its results cannot be changed while it is shared", run(d, user=FILLER) or "")
+		self.assertIn("its results cannot be changed while it is shared", run(d, user=THIRD) or "")
 
 	def test_rows_in_another_order_and_a_row_replaced(self):
 		d = share()
@@ -634,7 +634,7 @@ class TestTheShareFreezesTheCertificate(unittest.TestCase):
 		"""`apply_workflow` reloads: the stored certificate with the state and docstatus only. The modification stamps,
 		the framework's metadata columns, the result fields and the rows' status are not compared; `filled_by`,
 		approver, date and signer are written from the stored certificate whatever is sent."""
-		self.assertIsNone(run(share(), user=FILLER))
+		self.assertIsNone(run(share(), user=THIRD))
 		loose = share(
 			modified="2026-11-27 10:00:00",
 			modified_by=THIRD,
@@ -655,7 +655,7 @@ class TestTheShareFreezesTheCertificate(unittest.TestCase):
 		)
 		for r in loose.coa_quality_test_parameter:
 			r.update(status="Fail", docstatus=1, modified="x", modified_by=THIRD)
-		self.assertIsNone(run(loose, user=FILLER))
+		self.assertIsNone(run(loose, user=THIRD))
 		self.assertEqual(
 			(loose.filled_by, loose.approved_by, loose.approval_date, loose.signed_by, loose.overall_result),
 			(FILLER, APPROVER, TODAY, APPROVER, "Pass"),
@@ -664,7 +664,7 @@ class TestTheShareFreezesTheCertificate(unittest.TestCase):
 	def test_the_stored_work_order_is_kept(self):
 		"""The lot's Work Order moved since the approval: the share keeps the stored one and does not refuse."""
 		d = share()
-		self.assertIsNone(run(d, user=FILLER, lots={"LOT-1": "WO-MOVED"}))
+		self.assertIsNone(run(d, user=THIRD, lots={"LOT-1": "WO-MOVED"}))
 		self.assertEqual(d.work_order, "WO-1")
 		# a draft save still follows the lot
 		draft = as_sent(
@@ -760,7 +760,7 @@ class TestNoDraftInASubmittedState(unittest.TestCase):
 			self.assertIn("cannot be saved as Validated without being submitted", run(d) or "")
 
 	def test_a_save_that_keeps_the_stored_state_and_the_real_share_are_not_judged_by_it(self):
-		self.assertIsNone(run(share(), user=FILLER))
+		self.assertIsNone(run(share(), user=THIRD))
 		with site387() as fake:
 			kept = as_sent("COA AMB", approved_doc(workflow_state_1="Certificate Shared"))
 			rules.refuse_draft_in_submitted_state(kept)

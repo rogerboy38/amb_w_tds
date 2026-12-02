@@ -578,7 +578,7 @@ class TestTheRejectFromApprovedChangesOnlyTheState(unittest.TestCase):
 		)
 		self.assertIsNone(run(d, user=APPROVER))
 		# at the share (docstatus 1) Frappe fetches nothing, so the same values are still refused there
-		self.assertIn("field item_name", run(share(item_name="Renamed"), user=FILLER) or "")
+		self.assertIn("field item_name", run(share(item_name="Renamed"), user=THIRD) or "")
 
 	def test_a_fetch_if_empty_field_filled_by_the_framework_and_one_typed(self):
 		stored_empty = approved(cas_number=None)
@@ -627,7 +627,7 @@ class TestTheRejectFromApprovedChangesOnlyTheState(unittest.TestCase):
 			)
 
 	def test_the_share_and_a_save_that_stays_approved_are_not_judged_by_it(self):
-		self.assertIsNone(run(share(), user=FILLER))
+		self.assertIsNone(run(share(), user=THIRD))
 		with mock.patch.object(rules, "_first_difference_at_share", side_effect=AssertionError("not asked")):
 			with site387():
 				rules.refuse_changes_leaving_approved(as_sent("COA AMB", approved()))

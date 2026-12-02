@@ -866,6 +866,71 @@ def _first_difference_at_share(doc, before, refetched=False):
 	return None
 
 
+# TASKS-427 item B.1 (decisions 467 and 478): WHO SHARES. The share of a customer certificate (COA AMB: the stored
+# state Approved at docstatus 0 -> docstatus 1, the workflow's "Submit for Sales Approval" -> Certificate Shared) is
+# made by Sales or the Director, or by the Quality Manager as their delegate: WHICH ROLES is the workflow's business
+# (the roles of that transition, shipped in `fixtures/workflow.json`; the framework offers and checks the action by
+# them). What is refused here, to every role and on every path, is the share by a FILLER of the certificate: a user
+# whose id is on its stored list "Filled By (all)" (`fillers_since_draft`) or is its stored `filled_by`.
+#
+# The share asks nothing about the signature: who drew it (`signed_by`) is judged at Quality's final approval only
+# (`refuse_unless_approvable`), and whoever shares need not be that person.
+#
+# No user is exempt, the built-in Administrator included: a filler does not share, as a filler does not approve
+# (`refuse_unless_approvable` exempts nobody either), and a caller that skips the permission checks is judged like
+# any other: this is a rule of the certificate, not a permission.
+#
+# HOW THE LIST IS READ HERE (it is written one user id per line; this reader does not change how): a user is on the
+# list when their id (compared without regard to case) is one of its words, the words being what stands between
+# line ends, spaces, tabs, commas, semicolons and vertical bars; OR when a word that is NOT a user of the site
+# contains their id: two ids written with nothing between them are no user's id, and each of the two is then read
+# as on the list. A word that is a user's own id is that user only, also when it contains another user's id. The
+# doubt goes against the share: a word that is no user of the site (ids run together, or the id of a user since
+# renamed or deleted) and contains the id of the one who shares refuses that share.
+FILLER_LIST_SEPARATORS = (",", ";", "|")
+
+
+def filler_words(value):
+	"""The words of a stored filler list: what stands between line ends, spaces, tabs and `FILLER_LIST_SEPARATORS`."""
+	text = cstr(value)
+	for separator in FILLER_LIST_SEPARATORS:
+		text = text.replace(separator, " ")
+	return text.split()
+
+
+def is_filler_of(stored, user):
+	"""True when `user` is a filler of the stored certificate `stored`: its `filled_by`, or on its list
+	`fillers_since_draft` as read above. One query, and only for a word of the list that contains the user's id
+	without being it (is that word a user of the site?)."""
+	me = cstr(user).strip().casefold()
+	if not me or not stored:
+		return False
+	if cstr(stored.get("filled_by")).strip().casefold() == me:
+		return True
+	words = filler_words(stored.get(FILLERS_FIELD))
+	if any(word.casefold() == me for word in words):
+		return True
+	return any(me in word.casefold() and not frappe.db.exists("User", word) for word in words)
+
+
+def refuse_share_by_filler(doc):
+	"""TASKS-427 item B.1 (decisions 467 and 478): the share of a customer certificate is refused to a filler of it
+	(see above). Judged on the STORED certificate (what the caller sends for the two fields is not read) and for the
+	session user. Called from `refuse_changes_at_share`, so in `before_validate`, which runs for every submit, also
+	when `validate` is skipped: the workflow's action (the form, `frappe.model.workflow.apply_workflow`, a bulk
+	workflow action), `frappe.client.submit`, a save that carries docstatus 1, a bulk submit. A document that is not
+	being shared in this save is not judged (`is_share`)."""
+	if not is_share(doc) or doc.doctype not in SHARED_STATE:
+		return
+	if is_filler_of(_before(doc), frappe.session.user):
+		frappe.throw(
+			_(
+				"{0} {1} cannot be shared by you: you entered or changed its results, its customers list, its lot, its product or its specification, so your user is on its list of fillers. A person who changed none of them shares it. Nothing was shared."
+			).format(_(doc.doctype), doc.name or ""),
+			title=_("Share refused"),
+		)
+
+
 def refuse_changes_at_share(doc):
 	"""TASKS-387 (decision 322): the share of a COA AMB (stored Approved at docstatus 0 -> docstatus 1) changes
 	nothing of the certificate but its state: every parent field and every row of every child table (all its
@@ -877,6 +942,8 @@ def refuse_changes_at_share(doc):
 	first (`refuse_changed_results_at_share`)."""
 	if not is_share(doc):
 		return
+	# TASKS-427 item B.1 (decisions 467 and 478): who shares is judged before what is shared
+	refuse_share_by_filler(doc)
 	refuse_changed_results_at_share(doc)
 	difference = _first_difference_at_share(doc, _before(doc))
 	if difference:
