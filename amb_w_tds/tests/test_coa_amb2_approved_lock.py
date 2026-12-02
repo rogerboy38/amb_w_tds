@@ -192,9 +192,9 @@ class TestRowsOfApproved(unittest.TestCase):
 		self.assertEqual(tables, ["COA Quality Test Parameter", "SPC Batch Parameter"])
 		# TASKS-384 B1: the result rows carry a second function after the lock (who filled); the lock stays first
 		filler = "amb_w_tds.certificate_rules.note_filler_of_row"
-		# TASKS-427 item B.4: a third function at `before_validate` (a row needs its parameter), after the two
+		# TASKS-427 item B.4: a third function at `before_validate` (a row needs its parameter), between the two
 		parameter = "amb_w_tds.result_rows.refuse_row_without_parameter"
-		self.assertEqual(hooks.doc_events["COA Quality Test Parameter"], {"before_validate": [path, filler, parameter], "on_trash": [path, filler]})
+		self.assertEqual(hooks.doc_events["COA Quality Test Parameter"], {"before_validate": [path, parameter, filler], "on_trash": [path, filler]})
 		self.assertEqual(hooks.doc_events["SPC Batch Parameter"], {"before_validate": path, "on_trash": path})
 		self.assertEqual(sorted(mod.LOCKED_CHILD_DOCTYPES), tables)
 

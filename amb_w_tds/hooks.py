@@ -70,9 +70,10 @@ doc_events = {
     "COA Quality Test Parameter": {
         "before_validate": [
             "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_row_of_approved",
-            "amb_w_tds.certificate_rules.note_filler_of_row",
-            # TASKS-427 item B.4 (decision 468): a result row saved by itself needs its parameter
+            # TASKS-427 item B.4 (decision 468): a result row saved by itself needs its parameter; judged after
+            # the lock and before the filler is named (a refused row names nobody)
             "amb_w_tds.result_rows.refuse_row_without_parameter",
+            "amb_w_tds.certificate_rules.note_filler_of_row",
         ],
         "on_trash": [
             "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_row_of_approved",
