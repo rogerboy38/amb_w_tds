@@ -17,6 +17,7 @@ from unittest import mock
 import frappe
 import frappe.database.database
 
+from amb_w_tds import certificate_rules as rules
 from amb_w_tds.patches import t427_fillers_one_per_line as one_per_line
 from amb_w_tds.patches import t433_fillers_to_rows as patch
 
@@ -134,9 +135,38 @@ def like_a_site():
 
 
 class TestTheSplit(unittest.TestCase):
-	def test_it_uses_the_split_of_b71(self):
+	def test_it_uses_the_split_of_b71_and_also_separates_at_the_bar(self):
+		"""Review of TASKS-433, finding 6: B.7.1's cut of ids run together, B.7.1's separators, and "|", at which
+		the rule's reader of the old text separates too. The earlier patch is left as shipped."""
 		self.assertIs(patch.cuts, one_per_line.cuts)
-		self.assertIs(patch.SEPARATORS, one_per_line.SEPARATORS)
+		self.assertEqual(one_per_line.SEPARATORS.pattern, r"[\s,;]+")
+		self.assertEqual(patch.SEPARATORS.pattern, r"[\s,;|]+")
+		for separator in rules.FILLER_LIST_SEPARATORS:
+			self.assertEqual(patch.SEPARATORS.split(f"{A}{separator}{B}"), [A, B], separator)
+		# the patch and the rule cut a text into the same words
+		for text in (f"{A}|{B}", f"{A} | {B};{C},{D}\n{E}", f"|{A}||{B}|", f"{A}\t{B}\r\n{C}", "", None):
+			pieces = [piece for piece in patch.SEPARATORS.split(frappe.utils.cstr(text)) if piece]
+			self.assertEqual(pieces, rules.filler_words(text), repr(text))
+
+	def test_a_text_with_bars_between_ids_is_those_ids(self):
+		self.assertEqual(patch.ids_of(f"{A}|{B}", USERS), ([A, B], [], []))
+		self.assertEqual(
+			patch.ids_of(f"{A} | {B}|{ONE}|gone.user", USERS), ([A, B, ONE, "gone.user"], ["gone.user"], [])
+		)
+		site = Site(
+			{
+				"COA AMB": [certificate("C-1", f"{A}|{B}", B)],
+				"COA AMB2": [certificate("I-1", f"{C}|{ADMIN}|{A}")],
+			}
+		)
+		result, said = site.run()
+		self.assertEqual(site.users_of("COA AMB", "C-1"), [A, B])
+		self.assertEqual(site.users_of("COA AMB2", "I-1"), [C, ADMIN, A])
+		self.assertEqual((result["no_user"], result["not_told_apart"], result["rows"]), ([], [], 5))
+		self.assertTrue(said[2].endswith(": none") and said[3].endswith(": none"), said)
+		# so what the output says of a row "as stored" is true: every user the rule reads on that text has a row
+		for doctype, name, text in (("COA AMB", "C-1", f"{A}|{B}"), ("COA AMB2", "I-1", f"{C}|{ADMIN}|{A}")):
+			self.assertEqual(site.users_of(doctype, name), rules.filler_words(text))
 
 	def test_one_id_per_line_and_every_separator_of_b71(self):
 		for value in (
@@ -159,15 +189,25 @@ class TestTheSplit(unittest.TestCase):
 
 	def test_an_id_that_is_no_user_is_one_row_as_stored(self):
 		self.assertEqual(patch.ids_of(f"gone.user\n{A}", USERS), (["gone.user", A], ["gone.user"], []))
-		self.assertEqual(
-			patch.ids_of(f"{A}|{B}", USERS), ([f"{A}|{B}"], [f"{A}|{B}"], [])
-		)  # "|" is no separator of B.7.1
+		# a "|" between two ids separates them (finding 6): a piece that is no User is named by itself
+		self.assertEqual(patch.ids_of(f"{A}|gone.user", USERS), ([A, "gone.user"], ["gone.user"], []))
 
 	def test_ids_that_cannot_be_told_apart_are_one_row_as_stored(self):
 		glued = f"{ONE}gone@example.com"
 		self.assertEqual(patch.ids_of(glued, USERS), ([glued], [glued], []))
 		ambiguous = {"ab@x", "c@y", "ab@xc", "@y"}  # two ways to cut "ab@xc@y"
 		self.assertEqual(patch.ids_of("ab@xc@y", ambiguous), (["ab@xc@y"], ["ab@xc@y"], []))
+
+	def test_an_id_that_differs_from_a_user_only_in_case_is_that_user_in_the_users_own_spelling(self):
+		"""Review of TASKS-433, finding 6: such an id was listed as "no User of this site" and written as stored."""
+		self.assertEqual(patch.spellings({A, ADMIN}), {A: A, "administrator": ADMIN})
+		self.assertEqual(
+			patch.ids_of(f"{A.upper()}\nADMINISTRATOR\n{B.title()}", USERS), ([A, ADMIN, B], [], [])
+		)
+		self.assertEqual(patch.ids_of(ONE.upper(), USERS), ([ONE], [], []))
+		self.assertEqual(patch.ids_of(f"{A.upper()}\n{A}\n{A.title()}", USERS), ([A], [], []))
+		# an id that is no User in any case is still written as stored, in its own case
+		self.assertEqual(patch.ids_of("Gone.User", USERS), (["Gone.User"], ["Gone.User"], []))
 
 	def test_a_user_is_listed_once_whatever_the_case(self):
 		self.assertEqual(patch.once([A, B, A.upper(), B, A]), [A, B])
@@ -266,6 +306,34 @@ class TestThePatch(unittest.TestCase):
 		self.assertEqual(site.users_of("COA AMB", "C-3"), [A, B])
 		self.assertEqual(site.users_of("COA AMB", "C-4"), [B])
 		self.assertEqual(result["no_user"], [])
+
+	def test_ids_in_another_case_are_rows_in_the_users_spelling_and_not_named_as_no_user(self):
+		site = Site(
+			{
+				"COA AMB": [
+					certificate("C-1", f"{A.upper()}\nADMINISTRATOR", B.upper()),
+					certificate("C-2", None, ONE.upper()),
+					certificate("C-3", "Gone.User", "administrator"),
+				]
+			}
+		)
+		result, said = site.run()
+		self.assertEqual(site.users_of("COA AMB", "C-1"), [A, ADMIN, B])
+		self.assertEqual(site.users_of("COA AMB", "C-2"), [ONE])
+		self.assertEqual(site.users_of("COA AMB", "C-3"), ["Gone.User", ADMIN])
+		self.assertEqual(result["no_user"], ["COA AMB C-3"])  # for "Gone.User" only
+		self.assertIn("1 certificates name an id that is no User of this site (written as stored)", said[2])
+		for r in site.inserted:
+			self.assertTrue(r["user"] in USERS or r["user"] == "Gone.User", r["user"])
+
+	def test_a_stored_row_in_another_case_is_still_that_users_row(self):
+		"""The completion compares without case, as before: no second row for a user the certificate lists."""
+		place = dict(parenttype="COA AMB", parentfield="fillers", parent="C-1")
+		site = Site(
+			{"COA AMB": [certificate("C-1", A.upper(), A)]}, rows=[dict(place, user=A.title(), idx=1)]
+		)
+		site.run()
+		self.assertEqual((site.inserted, site.users_of("COA AMB", "C-1")), ([], [A.title()]))
 
 	def test_ids_run_together_are_split_against_the_sites_users(self):
 		site = Site({"COA AMB2": [certificate("I-1", f"{ONE}{TWO}\n{A}", A)]})

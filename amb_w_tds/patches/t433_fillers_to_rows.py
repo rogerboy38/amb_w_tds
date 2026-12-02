@@ -26,11 +26,16 @@ patch for the last fillers (the text cannot be split in SQL):
        select 1 from `tabCOA Filler` f where f.parent = c.name and f.parenttype = 'COA AMB2'
         and f.parentfield = 'fillers' and lower(f.user) = lower(c.filled_by));
 
-HOW A STORED TEXT IS READ (`ids_of`): as TASKS-427 item B.7.1 split it (`t427_fillers_one_per_line`: its `cuts` and
-its separators are used here), against the site's users and never by guessing:
+HOW A STORED TEXT IS READ (`ids_of`): as TASKS-427 item B.7.1 split it (`t427_fillers_one_per_line`: its `cuts` is
+used here, and its separators), against the site's users and never by guessing:
 
-- at line breaks, spaces, tabs, commas and semicolons;
-- a piece that is the id of a User of the site is one id;
+- at line breaks, spaces, tabs, commas and semicolons, and at "|" (review of TASKS-433, finding 6: the rule's own
+  reader of the old text, `certificate_rules.filler_words`, separates at "|" too, so the ids of a text "a|b" are
+  two rows here, as they are two fillers there; B.7.1's patch is left as shipped);
+- a piece that is the id of a User of the site is one id. The id is compared WITHOUT REGARD TO CASE, as the
+  database and the rule compare a user's id, and the row is written with the User's own spelling, so that the Link
+  holds the real name of the User record (finding 6: an id that differs from a User only in case was listed as
+  "no User of this site");
 - any other piece that is, in EXACTLY ONE way, several ids of the site's Users written one after the other with
   nothing between them, is those ids;
 - any other piece is written into ONE row as it is stored, and the certificate is named in the patch's output:
@@ -45,7 +50,7 @@ one way) cannot be the id of a User and would stop the migrate with a data-too-l
 written as a row: it stays in the old text, which the rule still reads by whole words, and the certificate is named
 on its own line of the output. The other ids of that certificate are moved as usual.
 
-WHAT A ROW HOLDS: `user` as stored; `role` empty and `filled_on` empty (NULL): neither was recorded for a filler of
+WHAT A ROW HOLDS: `user` in the User's own spelling when the id is a User of the site, else as stored; `role` empty and `filled_on` empty (NULL): neither was recorded for a filler of
 before the table, and the certificate's own creation time is not when that user filled it. `docstatus` is the
 certificate's.
 
@@ -61,10 +66,12 @@ A SITE WITHOUT THE COLUMNS OR THE TABLES (a site that never had the text list, o
 table and column is looked up before it is read; what does not exist is not read, and nothing is written for it.
 """
 
+import re
+
 import frappe
 from frappe.utils import cint, cstr
 
-from amb_w_tds.patches.t427_fillers_one_per_line import SEPARATORS, cuts
+from amb_w_tds.patches.t427_fillers_one_per_line import cuts
 
 DOCTYPES = ("COA AMB", "COA AMB2")
 ROW = "COA Filler"
@@ -72,19 +79,29 @@ TABLE = "fillers"
 TEXT = "fillers_since_draft"
 LAST = "filled_by"
 NAME = "t433_fillers_to_rows"
+# B.7.1's separators (line breaks, spaces, tabs, commas, semicolons) and "|", which the rule's reader of the old
+# text separates at too (`certificate_rules.FILLER_LIST_SEPARATORS`).
+SEPARATORS = re.compile(r"[\s,;|]+")
 # What a Link holds (the framework's length of a varchar column): the longest a User's id can be.
 LINK_LENGTH = 140
 
 
-def ids_of(value, users):
-	"""-> (the ids of a stored text list, in their order, each once; the pieces of it that are no User of the site
-	and become a row as stored; the pieces too long to be a user id, which become no row)."""
+def spellings(users):
+	"""A user id without regard to case -> the id as the User record spells it."""
+	return {user.casefold(): user for user in users}
+
+
+def ids_of(value, users, spelled=None):
+	"""-> (the ids of a stored text list, in their order, each once, a User's id in the User's own spelling; the
+	pieces of it that are no User of the site and become a row as stored; the pieces too long to be a user id,
+	which become no row). `spelled` is `spellings(users)`, when the caller has it."""
+	spelled = spellings(users) if spelled is None else spelled
 	ids, unknown, too_long = [], [], []
 	for piece in SEPARATORS.split(cstr(value)):
 		if not piece:
 			continue
-		if piece in users:
-			ids.append(piece)
+		if piece.casefold() in spelled:
+			ids.append(spelled[piece.casefold()])
 			continue
 		ways = cuts(piece, users)
 		if len(ways) == 1:
@@ -152,17 +169,17 @@ def execute():
 		print(f"{NAME}: nothing to move; nothing written")
 		return result
 	users = set(frappe.get_all("User", pluck="name"))
-	known = {user.casefold() for user in users}
+	spelled = spellings(users)
 	for doctype, rows in found.items():
 		stored = rows_of(doctype) if rows else {}
 		for certificate in rows:
-			ids, unknown, too_long = ids_of(certificate.get(TEXT), users)
+			ids, unknown, too_long = ids_of(certificate.get(TEXT), users, spelled)
 			last = cstr(certificate.get(LAST)).strip()
 			if len(last) > LINK_LENGTH:  # cannot be stored in that column; never a row
 				too_long.append(last)
 			elif last:
-				ids = once([*ids, last])
-				if last.casefold() not in known:
+				ids = once([*ids, spelled.get(last.casefold(), last)])
+				if last.casefold() not in spelled:
 					unknown.append(last)
 			label = f"{doctype} {certificate.name}"
 			if any(piece.count("@") > 1 for piece in unknown):
