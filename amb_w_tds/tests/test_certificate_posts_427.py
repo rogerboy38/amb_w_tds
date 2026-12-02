@@ -124,12 +124,17 @@ class Site:
 			get_value=self.get_value,
 			get_single_value=lambda doctype, field: self.language,
 			get_singles_dict=self.get_singles_dict,
-			exists=lambda doctype, name: doctype == posts.CHANNEL_DOCTYPE and name in self.channels,
+			exists=self.exists,
 			after_commit=types.SimpleNamespace(add=self.callbacks.append),
 			rollback=mock.Mock(),
 		)
 
 	# the framework, as far as the module uses it
+	def exists(self, doctype, name):
+		# review of TASKS-433, finding 8: a bot named in the settings is looked up before it is used
+		assert doctype in (posts.CHANNEL_DOCTYPE, posts.BOT_DOCTYPE), doctype
+		return name in (self.channels if doctype == posts.CHANNEL_DOCTYPE else self.bots)
+
 	def get_installed_apps(self):
 		return ["frappe", "erpnext", "amb_w_tds"] + ([posts.RAVEN_APP] if self.installed else [])
 
@@ -727,6 +732,94 @@ class TestWhereThePostGoes(unittest.TestCase):
 		site = Site(settings=dict(CONFIGURED, coa_quality_raven_channel="no-such-channel"))
 		self.assertEqual(site.posted("on_update", certificate()), [])
 		self.assertEqual(len(site.lines), 1)
+
+	def test_a_filled_channel_that_resolves_to_nothing_does_not_fall_back_to_the_notification(self):
+		"""Review of TASKS-433, finding 8: the field is the site's stated intent. Its mistyped value is not replaced
+		by the channels of the site's share notification: no post, for each kind."""
+		record = site_notification(0, channels=("raven-other",))
+		shared = dict(state="Certificate Shared", before="Approved", docstatus=1)
+		withdrawn = dict(state="Draft", before="Approved")
+		for field, name, doc in (
+			("coa_quality_raven_channel", "on_update", certificate()),
+			("coa_quality_raven_channel", "on_update", certificate(**withdrawn)),
+			("coa_share_raven_channel", "on_submit", certificate(**shared)),
+		):
+			with self.subTest(field=field, state=doc["workflow_state_1"]):
+				site = Site(settings=dict(CONFIGURED, **{field: "no-such-channel"}), notifications=[record])
+				self.assertEqual(site.posted(name, doc), [])
+				self.assertEqual(len(site.lines), 1)
+				with site.running():
+					kind = posts.SHARED if name == "on_submit" else posts.RELEASED
+					target = posts.where(kind, posts.share_notification())
+				self.assertEqual((target["bot"], target["channels"]), ("quality-bot", []))
+		# the same record IS the fallback while the field is empty
+		site = Site(settings={posts.BOT_FIELD: "quality-bot"}, notifications=[record])
+		self.assertEqual([m[1] for m in site.posted("on_update", certificate())], ["raven-other"])
+
+	def test_a_channel_name_that_two_channels_have_resolves_to_nothing_and_does_not_fall_back(self):
+		record = site_notification(0, channels=("raven-other",))
+		site = Site(settings=dict(CONFIGURED, coa_quality_raven_channel="twice"), notifications=[record])
+		site.channels.update({"raven-t1": "twice", "raven-t2": "twice"})
+		self.assertEqual(site.posted("on_update", certificate()), [])
+		self.assertIn("resolves to no Raven Channel", site.lines[0])
+
+	def test_the_log_line_of_a_filled_channel_that_resolves_to_nothing_says_so_and_names_the_field(self):
+		record = site_notification(0, channels=("raven-other",))
+		for notifications in ([], [record]):
+			site = Site(
+				settings=dict(CONFIGURED, coa_share_raven_channel="no-such-channel"),
+				notifications=notifications,
+			)
+			shared = certificate(state="Certificate Shared", before="Approved", docstatus=1)
+			self.assertEqual(site.posted("on_submit", shared), [])
+			self.assertEqual(len(site.lines), 1)
+			line = site.lines[0]
+			self.assertIn(
+				"the value of TDS Settings coa_share_raven_channel resolves to no Raven Channel "
+				"(neither a channel's id nor the channel name of exactly one channel)",
+				line,
+			)
+			self.assertIn(
+				"'channels': 'TDS Settings coa_share_raven_channel is filled, but its value names no record'",
+				line,
+			)
+			self.assertIn("'bot': 'TDS Settings coa_raven_bot'", line)
+			self.assertNotIn("no Raven bot or channel is configured", line)
+			self.assertNotIn("is empty", line)
+			self.assertNotIn("no-such-channel", line)  # the field is named; its value is read in the settings
+			site.log_error.assert_not_called()
+
+	def test_a_filled_bot_that_names_no_bot_gets_no_post_no_fallback_and_one_line_that_says_so(self):
+		record = site_notification(0, channels=("raven-other",))  # its sender is a bot of the site
+		for notifications in ([], [record]):
+			site = Site(settings=dict(CONFIGURED, coa_raven_bot="no-such-bot"), notifications=notifications)
+			self.assertEqual(site.posted("on_update", certificate()), [])
+			self.assertEqual(len(site.lines), 1)
+			line = site.lines[0]
+			self.assertIn("the value of TDS Settings coa_raven_bot names no Raven Bot", line)
+			self.assertIn(
+				"'bot': 'TDS Settings coa_raven_bot is filled, but its value names no record'", line
+			)
+			self.assertIn("'channels': 'TDS Settings coa_quality_raven_channel'", line)
+			self.assertNotIn("no Raven bot or channel is configured", line)
+			self.assertNotIn("no-such-bot", line)
+			site.db.rollback.assert_not_called()  # said before anything is tried: nothing failed
+		# both mistyped: one line, both said
+		site = Site(settings={"coa_raven_bot": "x", "coa_quality_raven_channel": "y"})
+		self.assertEqual(site.posted("on_update", certificate()), [])
+		self.assertEqual(len(site.lines), 1)
+		self.assertIn(
+			"names no Raven Bot; the value of TDS Settings coa_quality_raven_channel resolves", site.lines[0]
+		)
+
+	def test_an_empty_field_is_still_said_as_empty(self):
+		site = Site()
+		with site.running():
+			target = posts.where(posts.RELEASED, {})
+		self.assertEqual(target["unresolved"], [])
+		self.assertEqual(site.posted("on_update", certificate()), [])
+		self.assertIn("no Raven bot or channel is configured", site.lines[0])
+		self.assertIn("TDS Settings coa_quality_raven_channel is empty", site.lines[0])
 
 	def test_no_channel_and_no_bot_is_typed_into_the_code(self):
 		"""On a site with nothing configured the code itself knows no bot and no channel."""

@@ -36,7 +36,15 @@ WHICH CHANNEL AND BOT (never typed into this code; `where`):
    site's own share post: its `sender` bot and its static Channel recipients), enabled or not, the enabled one
    first.
 
-With neither, nothing is posted (one log line). The three keys of the same names in site_config.json, which
+With neither, nothing is posted (one log line).
+
+A FIELD THAT IS FILLED IS THE SITE'S STATED INTENT (review of TASKS-433, finding 8). When its value names no record
+(a mistyped bot; a channel value that is neither a channel's id nor the channel name of exactly one channel), the
+post is NOT sent and does NOT fall back to the notification's bot or channels: it would go where the site did not
+say. The one log line then says that the VALUE of that field names no bot, or resolves to no channel, naming the
+field, and not that nothing is configured.
+
+The three keys of the same names in site_config.json, which
 TASKS-427 read first, are NOT read any more: a site that had set them types the values into TDS Settings.
 
 THE SHARE POST AND THE SITE'S OWN ONE. No code and no fixture of this app wrote the share post before this item: on
@@ -255,8 +263,11 @@ def settings():
 	}
 
 
-def _source(field, value, notification):
-	"""Where a bot or a channel was looked for, for the log line of a post that is not sent."""
+def _source(field, value, notification, found=True):
+	"""Where a bot or a channel was looked for, for the log line of a post that is not sent. `found` is False when
+	the field is filled and its value names no record."""
+	if value and not found:
+		return f"{SETTINGS} {field} is filled, but its value names no record"
 	if value:
 		return f"{SETTINGS} {field}"
 	if notification.get("name"):
@@ -265,19 +276,32 @@ def _source(field, value, notification):
 
 
 def where(kind, notification=None):
-	"""-> {"bot", "channels", "source"}: the bot and the channels of a post of `kind` (see the module's text). TDS
-	Settings first, each field by itself; what a field does not give comes from the site's share notification."""
+	"""-> {"bot", "channels", "source", "unresolved"}: the bot and the channels of a post of `kind` (see the
+	module's text). TDS Settings first, each field by itself; what a field does not give comes from the site's
+	share notification. A field that is FILLED with a value that names no record gives nothing and is not replaced
+	by the notification (no fallback); `unresolved` then says so, one sentence per such field."""
 	stored = settings()
 	bot, channel = stored.get(BOT_FIELD), stored.get(CHANNEL_FIELD[kind])
 	notification = notification or {}
 	channels = [channel] if channel else list(notification.get("channels") or [])
+	channels = list(dict.fromkeys(c for c in (channel_id(c) for c in channels) if c))
+	bot_found = bool(bot) and bool(frappe.db.exists(BOT_DOCTYPE, bot))
+	unresolved = []
+	if bot and not bot_found:
+		unresolved.append(f"the value of {SETTINGS} {BOT_FIELD} names no {BOT_DOCTYPE}")
+	if channel and not channels:
+		unresolved.append(
+			f"the value of {SETTINGS} {CHANNEL_FIELD[kind]} resolves to no {CHANNEL_DOCTYPE} "
+			"(neither a channel's id nor the channel name of exactly one channel)"
+		)
 	return {
-		"bot": bot or notification.get("sender") or None,
-		"channels": list(dict.fromkeys(c for c in (channel_id(c) for c in channels) if c)),
+		"bot": (bot if bot_found else None) if bot else (notification.get("sender") or None),
+		"channels": channels,
 		"source": {
-			"bot": _source(BOT_FIELD, bot, notification),
-			"channels": _source(CHANNEL_FIELD[kind], channel, notification),
+			"bot": _source(BOT_FIELD, bot, notification, bot_found),
+			"channels": _source(CHANNEL_FIELD[kind], channel, notification, bool(channels)),
 		},
+		"unresolved": unresolved,
 	}
 
 
@@ -335,7 +359,9 @@ def send(facts):
 			return 0  # the site's own share post is sent by Raven: never two
 		target = where(kind, notification)
 		if not target["bot"] or not target["channels"]:
-			not_posted(f"{label}: no Raven bot or channel is configured ({target['source']})")
+			# a filled field whose value names nothing is said as that, not as "nothing configured"
+			why = "; ".join(target["unresolved"]) or "no Raven bot or channel is configured"
+			not_posted(f"{label}: {why} ({target['source']})")
 			return 0
 		lang = frappe.db.get_single_value("System Settings", "language") or None
 		text = text_of(facts, lang)
