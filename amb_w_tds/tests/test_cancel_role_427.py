@@ -268,7 +268,8 @@ class TestAtTheCancelItself(unittest.TestCase):
 		fake.withdrawn.assert_not_called()
 
 	def test_the_built_in_administrator_cancels_with_a_reason_and_not_without(self):
-		"""Server code with no user of its own (a background job, a console) runs as this user."""
+		"""Server code with no user of its own (a job of the scheduler, a console) runs as this user; a job put on
+		the queue by a user runs as that user and is judged like the users of the tests above."""
 		refused, _d, fake = cancel(self.BOTH_HOOKS, BUILT_IN, (), reason=REASON)
 		self.assertIsNone(refused)
 		self.assertEqual(fake.withdrawn.call_count, 1)

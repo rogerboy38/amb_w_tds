@@ -15,8 +15,10 @@ so that nobody types a reason for a cancel that is then refused.
 ONE user is exempt: the built-in Administrator, the user whose id is "Administrator". Not the role System Manager,
 and not the role "Administrator" held by another user. Nothing else exempts: not a document flag that skips the
 permission checks, not the right to cancel in Role Permission Manager (that right is asked as well, by the
-framework). Server code is judged by its session user: a background job or a console session runs as the built-in
-Administrator and passes; code that has set another user is judged as that user. The reason of decision 446 stays
+framework). Server code is judged by its session user. A job put on the queue runs as the user who queued it
+(`frappe.utils.background_jobs.execute_job` sets that user), so a cancel made in a worker for a user, a bulk cancel
+for one, is judged as that user. Only a job of the scheduler and a console session run as the built-in
+Administrator and pass; code that has set another user is judged as that user. The reason of decision 446 stays
 mandatory for everybody, the Administrator included (`certificate_rules.refuse_withdrawal_without_reason`).
 
 This rule lives here, and not in `certificate_rules`, because it is the one rule of the certificates with an
