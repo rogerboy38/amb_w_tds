@@ -21,6 +21,7 @@ The Approved lock itself (TASKS-335 / 361 / 365) lives in `coa_amb2.py` and read
 import contextvars
 import datetime
 import inspect
+import unicodedata
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -33,6 +34,28 @@ from amb_w_tds.quality_vocabulary import RESULT_TO_LOT_STATUS
 
 # The workflow state field of each certificate type (the two workflows are fixtures; not changed here).
 STATE_FIELD = {"COA AMB2": "workflow_state", "COA AMB": "workflow_state_1"}
+
+
+def folded(value):
+	"""`value` as the database compares a text (review of TASKS-433, finding 2): MariaDB's `utf8mb4_unicode_ci`
+	is blind to case and accents, and PAD SPACE ignores trailing spaces, so "coa amb", "COA AMB " and "CÓA AMB"
+	all find the rows of "COA AMB". Leading spaces, which the database does not ignore, are dropped too (a value
+	written that way is never a DocType's own spelling)."""
+	text = unicodedata.normalize("NFKD", str(value or ""))
+	text = "".join(c for c in text if unicodedata.category(c) not in ("Mn", "Cf"))
+	return text.casefold().strip()
+
+
+_CERTIFICATE_BY_FOLD = {folded(doctype): doctype for doctype in STATE_FIELD}
+
+
+def certificate_type(value):
+	"""The certificate DocType (a key of `STATE_FIELD`, in its own spelling) that `value` names as the database
+	compares it, else None. Every rule that asks "is this row's parenttype a certificate" asks it here, never by
+	an exact string, so a row written with "coa amb" or "COA AMB " as its parenttype is judged as a row of COA AMB."""
+	return _CERTIFICATE_BY_FOLD.get(folded(value)) if value else None
+
+
 APPROVED = "Approved"
 RESULT_TABLE = "coa_quality_test_parameter"
 RESULT_ROW_DOCTYPE = "COA Quality Test Parameter"

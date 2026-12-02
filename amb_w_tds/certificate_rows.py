@@ -73,6 +73,30 @@ SETTLED_SENTENCE = (
 	"A row of a shared or cancelled certificate cannot be changed by itself; nothing was changed."
 )
 
+# Review of TASKS-433 (second read), finding 1: the row DocTypes of the certificates' tables, and every DocType that
+# carries one of them in a Table field (its DocType file in Frappe, ERPNext, the lot app or this app, or this app's
+# Custom Field fixture; pinned against those files by the tests). `refuse_taking_rows` is a doc event of each.
+ROW_DOCTYPES = (
+	"COA Quality Test Parameter",
+	"SPC Batch Parameter",
+	"Customer Item",
+	"COA Preservative",
+	"COA Filler",
+)
+PARENT_DOCTYPES = (
+	"COA AMB",
+	"COA AMB2",
+	"Batch AMB",
+	"SPC Batch Record",
+	"Promotional Scheme",
+	"Item",
+	"TDS Product Specification",
+)
+# The events of a parent that run BEFORE the framework writes its rows: a save and a submit (also when validation
+# is skipped), a save of a submitted document, a cancel.
+TAKING_EVENTS = ("before_validate", "before_update_after_submit", "before_cancel")
+TAKING_SENTENCE = "A row of certificate {0} cannot be taken into {1} {2}; nothing was saved."
+
 
 def stored_row(doc):
 	"""Where the row is in the database (`parenttype`, `parent`, `docstatus`), or None for a row that is not
@@ -135,3 +159,52 @@ def refuse_once_settled(doc, method=None, *args, **kwargs):
 	a shared or cancelled certificate by itself (see the module's text). No role, user or flag is read."""
 	if is_settled(doc, method):
 		frappe.throw(_(SETTLED_SENTENCE), title=_("Not permitted"))
+
+
+def refuse_taking_rows(doc, method=None, *args, **kwargs):
+	"""doc_events hook of every DocType in `PARENT_DOCTYPES`, at `TAKING_EVENTS` (review of TASKS-433, second read,
+	finding 1): a save of a document NEVER takes over a stored row of a certificate it is not.
+
+	When a parent is saved, the framework points every row of its tables at itself (`set_parent_in_children`) and
+	writes each row that carries a name with `UPDATE ... WHERE name = %s` (`Document.update_child_table`), running
+	no event of the row. So a document saved with, in one of its tables, the name of a row of a COA AMB or
+	a COA AMB2 would move that row out of the certificate, whatever the certificate's state and whoever saves.
+
+	For each Table field whose row DocType is one of `ROW_DOCTYPES`, the rows that carry a name and are not new are
+	read from the database, ONE query per row DocType; a row stored under a certificate whose stored parent, type or
+	table differs from this save's is refused. Compared as the database compares them (`rules.folded`): a stored
+	"coa amb" row of this very certificate is its own. Rows stored under any other parent, or not stored, are not
+	judged. A new document is not judged: the framework renames every row of an insert (`set_new_name`) and writes
+	it with an INSERT, which cannot take a stored row."""
+	if doc.is_new():
+		return
+	sent = {}  # row DocType -> {the row's name as sent: the table it is sent in}
+	for df in doc.meta.get_table_fields():
+		if df.options not in ROW_DOCTYPES:
+			continue
+		for row in doc.get(df.fieldname) or []:
+			if row.get("name") and not row.is_new():
+				sent.setdefault(df.options, {})[row.get("name")] = df.fieldname
+	for row_doctype in sorted(sent):
+		field_of = {rules.folded(name): field for name, field in sent[row_doctype].items()}
+		stored = frappe.db.get_values(
+			row_doctype,
+			{"name": ["in", sorted(sent[row_doctype])]},
+			["name", "parent", "parenttype", "parentfield"],
+			as_dict=True,
+		)
+		for row in stored:
+			certificate = rules.certificate_type(row.get("parenttype"))
+			if not certificate:
+				continue
+			field = field_of.get(rules.folded(row.get("name")))
+			if (
+				certificate == doc.doctype
+				and rules.folded(row.get("parent")) == rules.folded(doc.name)
+				and rules.folded(row.get("parentfield")) == rules.folded(field)
+			):
+				continue
+			frappe.throw(
+				escape_html(_(TAKING_SENTENCE).format(row.get("parent"), _(doc.doctype), doc.name)),
+				title=_("Not permitted"),
+			)

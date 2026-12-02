@@ -314,7 +314,9 @@ class TestTheCertificatesOwnShareAndCancel(unittest.TestCase):
 
 	def test_the_share_and_the_cancel_of_a_certificate_ask_this_rule_nowhere(self):
 		"""Every function hooks.py registers for an event of a submit or a cancel of either certificate: none is
-		this module's; and the framework test of finding 1 pins that the rows get no event of their own."""
+		this module's but the parent's own rule (second read, finding 1: no row of ANOTHER certificate taken,
+		which judges rows the certificate does not own); and the framework test of finding 1 pins that the rows get
+		no event of their own."""
 		hooks = importlib.import_module("amb_w_tds.hooks")
 		asked = []
 		for doctype in CERTIFICATES:
@@ -332,7 +334,9 @@ class TestTheCertificatesOwnShareAndCancel(unittest.TestCase):
 			):
 				paths = hooks.doc_events[doctype].get(event, [])
 				asked += [
-					p for p in ([paths] if isinstance(paths, str) else paths) if "certificate_rows" in p
+					p
+					for p in ([paths] if isinstance(paths, str) else paths)
+					if "certificate_rows" in p and p != "amb_w_tds.certificate_rows.refuse_taking_rows"
 				]
 		self.assertEqual(asked, [])
 		finding_1.TestACertificatesOwnSaveRunsNoRowEvent(

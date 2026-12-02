@@ -548,10 +548,19 @@ class TestASaveOfTheItemNeverChangesTheThreeFields(unittest.TestCase):
 
 	def test_the_event_is_before_validate_of_item(self):
 		hooks = importlib.import_module("amb_w_tds.hooks")
+		# first at `before_validate`; after it, the rule of the review of TASKS-433 (second read), finding 1, at its
+		# three events (no row of a certificate taken by a save of an Item)
+		taking = "amb_w_tds.certificate_rows.refuse_taking_rows"
 		self.assertEqual(
-			hooks.doc_events["Item"]["before_validate"], "amb_w_tds.item_last_certificate.keep_stored"
+			hooks.doc_events["Item"]["before_validate"],
+			["amb_w_tds.item_last_certificate.keep_stored", taking],
 		)
-		self.assertEqual(list(hooks.doc_events["Item"]), ["before_insert", "before_validate"])
+		self.assertEqual(
+			list(hooks.doc_events["Item"]),
+			["before_insert", "before_validate", "before_update_after_submit", "before_cancel"],
+		)
+		self.assertEqual(hooks.doc_events["Item"]["before_update_after_submit"], [taking])
+		self.assertEqual(hooks.doc_events["Item"]["before_cancel"], [taking])
 
 	def test_the_framework_runs_that_event_also_when_validation_is_skipped(self):
 		"""The framework's own `run_before_save_methods`, run on a stand-in document: `before_validate` is run for a

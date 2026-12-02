@@ -426,10 +426,16 @@ class TestANewVariantTakesItsTemplatesAllowSalesOnce(unittest.TestCase):
 	def test_the_hook_is_wired_on_item_before_insert_only(self):
 		path = "amb_w_tds.item_variant_sales.copy_allow_sales_from_template"
 		self.assertEqual(hooks.doc_events["Item"]["before_insert"], path)
-		# the Item's other event is not this function (review of TASKS-427, finding 1: the last-certificate fields)
+		# the Item's other events are not this function (review of TASKS-427, finding 1: the last-certificate fields;
+		# review of TASKS-433, second read, finding 1: no row of a certificate taken by a save of an Item)
+		taking = "amb_w_tds.certificate_rows.refuse_taking_rows"
 		self.assertEqual(
 			{ev: fns for ev, fns in hooks.doc_events["Item"].items() if ev != "before_insert"},
-			{"before_validate": "amb_w_tds.item_last_certificate.keep_stored"},
+			{
+				"before_validate": ["amb_w_tds.item_last_certificate.keep_stored", taking],
+				"before_update_after_submit": [taking],
+				"before_cancel": [taking],
+			},
 		)
 		module, name = path.rsplit(".", 1)
 		self.assertIs(getattr(__import__(module, fromlist=[name]), name), ivs.copy_allow_sales_from_template)

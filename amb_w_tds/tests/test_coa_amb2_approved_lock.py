@@ -271,7 +271,12 @@ class TestRowsTakenByAnotherDocument(unittest.TestCase):
 		hooks = importlib.import_module("amb_w_tds.hooks")
 		path = "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_taking_rows_of_approved"
 		for dt in ("Batch AMB", "SPC Batch Record"):
-			self.assertEqual(hooks.doc_events[dt]["before_validate"], path, dt)
+			# first; the rule of the review of TASKS-433 (second read), finding 1, after it (any certificate)
+			self.assertEqual(
+				hooks.doc_events[dt]["before_validate"],
+				[path, "amb_w_tds.certificate_rows.refuse_taking_rows"],
+				dt,
+			)
 		# TASKS-427: COA AMB carries more functions at `before_validate`; this one stays the first
 		self.assertEqual(hooks.doc_events["COA AMB"]["before_validate"][0], path)
 

@@ -132,12 +132,12 @@ class TestEveryChildTableAtEveryEvent(unittest.TestCase):
 				self.assertIsInstance(events[event], list, (doctype, event))
 				self.assertEqual(events[event].index(FIRST), 0, (doctype, event))
 				self.assertEqual(events[event].count(FIRST), 1, (doctype, event))
-		# it is a row's rule: no event of a certificate asks it
+		# it is a row's rule: no event of a certificate asks it (nor any function of the module but the parent's rule
+		# of the second read, finding 1, which judges only rows the certificate does not own)
 		for doctype in ("COA AMB", "COA AMB2"):
 			for event, paths in hooks.doc_events[doctype].items():
-				self.assertNotIn(
-					"certificate_rows", " ".join([paths] if isinstance(paths, str) else paths), event
-				)
+				asked = [p for p in ([paths] if isinstance(paths, str) else paths) if "certificate_rows" in p]
+				self.assertLessEqual(set(asked), {"amb_w_tds.certificate_rows.refuse_taking_rows"}, event)
 
 	def test_the_restricted_user_is_refused_with_the_rules_sentence(self):
 		for doctype in HOOKED:
@@ -293,7 +293,9 @@ class TestACertificatesOwnSaveRunsNoRowEvent(unittest.TestCase):
 	def test_the_share_by_such_a_user_passes(self):
 		"""Every function hooks.py registers for the events of a submit of a customer certificate that belongs to
 		this rule or to the rows' rule lets the share of an Approved certificate through; the rows' rule is
-		registered at no event of a certificate, so the rows the share writes are not judged."""
+		registered at no event of a certificate, so the rows the share writes are not judged. (The parent's rule
+		of the second read, finding 1, `refuse_taking_rows`, judges only rows the certificate does not own: its
+		own test.)"""
 		hooks = importlib.import_module("amb_w_tds.hooks")
 		share = c6.certificate(c6.SHARED_STATE, 1, before=("Approved", 0))
 		for roles in (SALES, MARKETING):
@@ -302,6 +304,8 @@ class TestACertificatesOwnSaveRunsNoRowEvent(unittest.TestCase):
 				for event in ("before_validate", "before_submit", "on_update", "on_submit"):
 					for path in hooks.doc_events["COA AMB"].get(event, []):
 						module, name = path.rsplit(".", 1)
+						if name == "refuse_taking_rows":
+							continue
 						if module in ("amb_w_tds.sales_only_shares", "amb_w_tds.certificate_rows"):
 							getattr(importlib.import_module(module), name)(share, event)
 							asked += 1

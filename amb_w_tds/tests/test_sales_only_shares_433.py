@@ -403,10 +403,12 @@ class TestWhatTheShareMayChangeIsJudgedBeforeThisRule(unittest.TestCase):
 				"amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_taking_rows_of_approved",
 				"amb_w_tds.result_rows.refuse_rows_without_parameter",
 				"amb_w_tds.certificate_rules.keep_fetched_text_as_text",
+				# review of TASKS-433 (second read), finding 1: no row of another certificate taken (every user)
+				"amb_w_tds.certificate_rows.refuse_taking_rows",
 				PATH + "before_validate",
 			],
 		)
-		# the three before it write nothing outside the document they judge
+		# the four before it write nothing outside the document they judge
 		for path in hooks.doc_events["COA AMB"]["before_validate"][:-1]:
 			module, name = path.rsplit(".", 1)
 			src = inspect.getsource(getattr(importlib.import_module(module), name))

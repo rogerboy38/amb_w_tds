@@ -112,3 +112,4 @@
 "When this user first filled the certificate. Empty for a filler recorded before this table existed.","Cuándo este usuario llenó el certificado por primera vez. Vacío para quien fue registrado antes de que existiera esta tabla.",""
 "User","Usuario","COA Filler"
 "Role","Rol","COA Filler"
+"A row of certificate {0} cannot be taken into {1} {2}; nothing was saved.","Una fila del certificado {0} no puede pasar a {1} {2}; no se guardó nada.",""

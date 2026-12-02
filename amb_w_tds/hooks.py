@@ -155,11 +155,30 @@ doc_events = {
     # TASKS-365 decision 128 (VM3 D12-4 a): the other documents that carry `SPC Batch Parameter` in a table of their
     # own (both DocTypes belong to amb_w_spc; only this hook is registered here). A save of one of them with the
     # name of a row of an Approved COA AMB2 in its table is refused; nothing else of them is judged.
+    # Review of TASKS-433 (second read), finding 1: after it, the same for a row of ANY certificate in any state
+    # (`certificate_rows.refuse_taking_rows`, registered on every DocType that carries a table of a certificate's
+    # row DocTypes, at each event that runs before the framework writes the rows).
     "Batch AMB": {
-        "before_validate": "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_taking_rows_of_approved",
+        "before_validate": [
+            "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_taking_rows_of_approved",
+            "amb_w_tds.certificate_rows.refuse_taking_rows",
+        ],
+        "before_update_after_submit": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
+        "before_cancel": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
     },
     "SPC Batch Record": {
-        "before_validate": "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_taking_rows_of_approved",
+        "before_validate": [
+            "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_taking_rows_of_approved",
+            "amb_w_tds.certificate_rows.refuse_taking_rows",
+        ],
+        "before_update_after_submit": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
+        "before_cancel": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
+    },
+    # ERPNext's Promotional Scheme carries `Customer Item` (its `customer` table); only this hook is registered here.
+    "Promotional Scheme": {
+        "before_validate": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
+        "before_update_after_submit": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
+        "before_cancel": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
     },
 
     # 13.11.2: ERPNext's BOM.autoname skips amended BOMs when picking the next BOM-<item>-NNN, so on
@@ -176,9 +195,13 @@ doc_events = {
     # written by the customer certificate's approval and cancel only, without moving the Item's timestamp, so a stale
     # form would save the old values back). `before_validate` runs for every insert and save, also under
     # `ignore_validate`; on an insert it runs after `before_insert`.
+    # Review of TASKS-433 (second read), finding 1: an Item carries `Customer Item` by this app's Custom Field; a save
+    # of it takes no row of a certificate (`certificate_rows.refuse_taking_rows`, after `keep_stored`).
     "Item": {
         "before_insert": "amb_w_tds.item_variant_sales.copy_allow_sales_from_template",
-        "before_validate": "amb_w_tds.item_last_certificate.keep_stored",
+        "before_validate": ["amb_w_tds.item_last_certificate.keep_stored", "amb_w_tds.certificate_rows.refuse_taking_rows"],
+        "before_update_after_submit": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
+        "before_cancel": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
     },
 
     # ---- Selling-edge Pack Plan (§1c, design 2026-07-06 + 1b-FINAL) --------
@@ -206,6 +229,10 @@ doc_events = {
     # Phase 1A Step 2B (relocated here Phase 1A.5) — TDS Product Specification form-derivation + flag-row handling.
     # custom=1 DocType so override_doctype_class is silently ignored; doc_events is the working hook.
     "TDS Product Specification": {
+        # Review of TASKS-433 (second read), finding 1: it carries `Customer Item` by this app's Custom Field
+        "before_validate": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
+        "before_update_after_submit": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
+        "before_cancel": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
         "validate": [
             "amb_w_tds.overrides.tds_product_specification.derive_form",
             # TASKS-422 item E: a grade row has no numeric limits and no formula
@@ -254,6 +281,8 @@ doc_events = {
             # TASKS-427 item B.7.2 (decision 471): a number fetched into a text field becomes its text also in a
             # save that skips `validate`, so no version line "from 1 to 1" is written when nothing changed
             "amb_w_tds.certificate_rules.keep_fetched_text_as_text",
+            # Review of TASKS-433 (second read), finding 1: no row of ANOTHER certificate taken, in any state
+            "amb_w_tds.certificate_rows.refuse_taking_rows",
             "amb_w_tds.sales_only_shares.before_validate",  # TASKS-433 item C.6 (decision 494): only the share
         ],
         "on_submit": [
@@ -284,9 +313,9 @@ doc_events = {
         # another transition of the workflow may only share (`amb_w_tds.sales_only_shares`). The share itself is
         # let through in `before_validate` above; every other event of a change refuses such a user.
         "before_insert": ["amb_w_tds.sales_only_shares.refuse"],
-        "before_update_after_submit": ["amb_w_tds.sales_only_shares.refuse"],
+        "before_update_after_submit": ["amb_w_tds.sales_only_shares.refuse", "amb_w_tds.certificate_rows.refuse_taking_rows"],
         "on_update_after_submit": ["amb_w_tds.sales_only_shares.refuse"],
-        "before_cancel": ["amb_w_tds.sales_only_shares.refuse"],
+        "before_cancel": ["amb_w_tds.sales_only_shares.refuse", "amb_w_tds.certificate_rows.refuse_taking_rows"],
         "on_trash": ["amb_w_tds.sales_only_shares.refuse"],
         "before_discard": ["amb_w_tds.sales_only_shares.refuse"],
         "before_rename": ["amb_w_tds.sales_only_shares.refuse"],
@@ -298,7 +327,11 @@ doc_events = {
             "amb_w_tds.result_rows.refuse_rows_without_parameter",
             # item B.7.2 (decision 471): no version line "from 1 to 1" in a save that skips `validate`
             "amb_w_tds.certificate_rules.keep_fetched_text_as_text",
+            # Review of TASKS-433 (second read), finding 1: no row of ANOTHER certificate taken, in any state
+            "amb_w_tds.certificate_rows.refuse_taking_rows",
         ],
+        "before_update_after_submit": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
+        "before_cancel": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
         # item B.6 (decision 470): the lot release's and the withdrawal's post in Raven; never blocks
         "on_update": ["amb_w_tds.certificate_posts.on_update"],
     },
