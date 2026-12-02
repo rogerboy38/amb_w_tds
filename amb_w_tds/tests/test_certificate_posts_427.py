@@ -8,6 +8,7 @@ the bot and sends through the bot's `send_message`."""
 import csv
 import importlib
 import inspect
+import json
 import os
 import types
 import unittest
@@ -86,14 +87,30 @@ class Bot:
 		return "message-id"
 
 
+class Unread:
+	"""The site's configuration file on a stand-in site that sets no key: reading it at all is a failure."""
+
+	def __getattr__(self, key):
+		raise AssertionError(f"site_config is read: {key}")
+
+
 class Site:
 	"""A site with Raven, as the module asks it."""
 
 	def __init__(
-		self, installed=True, conf=None, notifications=(), roles=("Quality Manager",), language="en"
+		self,
+		installed=True,
+		settings=None,
+		notifications=(),
+		roles=("Quality Manager",),
+		language="en",
+		conf=None,
 	):
 		self.installed, self.roles, self.language = installed, list(roles), language
-		self.conf = frappe._dict(conf or {})
+		# TASKS-433 item C.7 (decision 495): the bot and the channels are fields of TDS Settings, as stored in the
+		# Single's rows; `conf` is the site's site_config.json, which is no longer read
+		self.settings = dict(settings or {})
+		self.conf = Unread() if conf is None else frappe._dict(conf)
 		self.notifications = [frappe._dict(n) for n in notifications]
 		self.channels = {"raven-quality": "quality", "raven-sales": "sales", "raven-other": "other"}
 		self.bots = {"quality-bot": Bot("quality-bot"), "site-bot": Bot("site-bot")}
@@ -106,6 +123,7 @@ class Site:
 		self.db = types.SimpleNamespace(
 			get_value=self.get_value,
 			get_single_value=lambda doctype, field: self.language,
+			get_singles_dict=self.get_singles_dict,
 			exists=lambda doctype, name: doctype == posts.CHANNEL_DOCTYPE and name in self.channels,
 			after_commit=types.SimpleNamespace(add=self.callbacks.append),
 			rollback=mock.Mock(),
@@ -117,6 +135,10 @@ class Site:
 
 	def get_roles(self, user=None):
 		return list(self.roles)
+
+	def get_singles_dict(self, doctype):
+		assert doctype == posts.SETTINGS == "TDS Settings", doctype
+		return frappe._dict(self.settings)
 
 	def get_value(self, doctype, name, field=None, **kw):
 		if doctype == "Workflow":
@@ -203,7 +225,7 @@ class Site:
 
 
 CONFIGURED = {
-	posts.BOT_KEY: "quality-bot",
+	posts.BOT_FIELD: "quality-bot",
 	"coa_quality_raven_channel": "raven-quality",
 	"coa_share_raven_channel": "raven-sales",
 }
@@ -231,12 +253,12 @@ WITHDRAWAL_TEXT = "Lot record LOT-1: quality status Pending, after the release b
 
 class TestTheTexts(unittest.TestCase):
 	def test_the_share_post_shows_certificate_product_code_and_name_lot_and_result(self):
-		site = Site(conf=CONFIGURED, roles=("Sales Manager",))
+		site = Site(settings=CONFIGURED, roles=("Sales Manager",))
 		share = certificate(state="Certificate Shared", before="Approved", docstatus=1)
 		self.assertEqual(site.posted("on_submit", share), [("quality-bot", "raven-sales", SHARE_TEXT)])
 
 	def test_the_products_name_is_the_items_and_the_certificates_copy_only_without_it(self):
-		site = Site(conf=CONFIGURED)
+		site = Site(settings=CONFIGURED)
 		site.item_names.clear()
 		share = certificate(
 			state="Certificate Shared", before="Approved", docstatus=1, item_name="Copied name"
@@ -246,7 +268,7 @@ class TestTheTexts(unittest.TestCase):
 		self.assertIn("<p>Product: P-0307</p>", site.posted("on_submit", share)[1][2])
 
 	def test_a_share_without_a_lot_or_a_product_says_none(self):
-		site = Site(conf=CONFIGURED)
+		site = Site(settings=CONFIGURED)
 		share = certificate(
 			state="Certificate Shared",
 			before="Approved",
@@ -261,13 +283,13 @@ class TestTheTexts(unittest.TestCase):
 
 	def test_a_lot_release_says_lot_new_status_certificate_and_the_role(self):
 		for doctype in BOTH:
-			site = Site(conf=CONFIGURED)
+			site = Site(settings=CONFIGURED)
 			sent = site.posted("on_update", certificate(doctype))
 			self.assertEqual(sent, [("quality-bot", "raven-quality", RELEASE_TEXT.format(doctype))])
 
 	def test_the_status_is_the_lots_after_the_lot_app_wrote_it(self):
 		"""Worst result wins in the lot app: the post says what the lot record holds, not what this result maps to."""
-		site = Site(conf=CONFIGURED)
+		site = Site(settings=CONFIGURED)
 		site.lot_status["LOT-1"] = "Hold"
 		text = site.posted("on_update", certificate())[0][2]
 		self.assertIn("quality status Hold,", text)
@@ -275,14 +297,14 @@ class TestTheTexts(unittest.TestCase):
 
 	def test_a_withdrawal_by_reject_and_by_cancel_say_the_lot_is_back(self):
 		for doctype in BOTH:
-			site = Site(conf=CONFIGURED)
+			site = Site(settings=CONFIGURED)
 			site.lot_status["LOT-1"] = "Pending"
 			reject = certificate(doctype, state="Draft", before="Approved")
 			self.assertEqual(
 				site.posted("on_update", reject),
 				[("quality-bot", "raven-quality", WITHDRAWAL_TEXT.format(doctype))],
 			)
-		site = Site(conf=CONFIGURED)
+		site = Site(settings=CONFIGURED)
 		site.lot_status["LOT-1"] = "Pending"
 		cancel = certificate(state="Cancelled", before="Certificate Shared", docstatus=2)
 		self.assertEqual(
@@ -291,14 +313,14 @@ class TestTheTexts(unittest.TestCase):
 		)
 
 	def test_the_withdrawal_names_the_lot_the_certificate_named_when_it_was_approved(self):
-		site = Site(conf=CONFIGURED)
+		site = Site(settings=CONFIGURED)
 		site.lot_status["LOT-0"] = "Pending"
 		reject = certificate(state="Draft", before="Approved")
 		reject._before["batch_reference"] = "LOT-0"
 		self.assertIn("Lot record LOT-0: quality status Pending,", site.posted("on_update", reject)[0][2])
 
 	def test_every_value_is_escaped(self):
-		site = Site(conf=CONFIGURED)
+		site = Site(settings=CONFIGURED)
 		site.item_names["P-0307"] = "<b>Powder</b> & more"
 		share = certificate(state="Certificate Shared", before="Approved", docstatus=1, name="CERT-<1>")
 		text = site.posted("on_submit", share)[0][2]
@@ -307,7 +329,7 @@ class TestTheTexts(unittest.TestCase):
 		self.assertEqual(text.count("<"), 8)  # the four paragraphs of the post itself, opened and closed
 
 	def test_the_message_is_linked_to_the_certificate(self):
-		site = Site(conf=CONFIGURED)
+		site = Site(settings=CONFIGURED)
 		site.posted("on_update", certificate("COA AMB2"))
 		message = site.bots["quality-bot"].sent[0]
 		self.assertEqual((message["link_doctype"], message["link_document"]), ("COA AMB2", "CERT-1"))
@@ -350,7 +372,7 @@ class TestTheTexts(unittest.TestCase):
 		self.assertEqual(set(asked), {"es"})
 
 	def test_the_job_asks_the_sites_language(self):
-		site = Site(conf=CONFIGURED, language="es")
+		site = Site(settings=CONFIGURED, language="es")
 		site.event("on_update", certificate())
 		site.commit()
 		with mock.patch.object(posts, "text_of", mock.Mock(return_value="text")) as text_of:
@@ -401,7 +423,7 @@ class TestTheShareTextKeepsItsFourLinesInRaven(unittest.TestCase):
 
 class TestByWhomIsARole(unittest.TestCase):
 	def role(self, roles, doc=None):
-		site = Site(conf=CONFIGURED, roles=roles)
+		site = Site(settings=CONFIGURED, roles=roles)
 		site.event("on_update", doc or certificate())
 		site.commit()
 		return site.jobs[0][2]["facts"]["role"], site.work()[0][2]
@@ -412,7 +434,7 @@ class TestByWhomIsARole(unittest.TestCase):
 		self.assertTrue(text.endswith("Approved by the role Quality Manager."))
 
 	def test_the_first_of_the_steps_roles_in_the_workflows_order(self):
-		site = Site(conf=CONFIGURED, roles=("Quality Manager", "Marketing Manager"))
+		site = Site(settings=CONFIGURED, roles=("Quality Manager", "Marketing Manager"))
 		site.event("on_submit", certificate(state="Certificate Shared", before="Approved", docstatus=1))
 		site.commit()
 		self.assertEqual(site.jobs[0][2]["facts"]["role"], "Marketing Manager")
@@ -425,7 +447,7 @@ class TestByWhomIsARole(unittest.TestCase):
 		self.assertTrue(text.endswith("Approved by the role a role outside the workflow."))
 
 	def test_no_post_carries_the_users_id_or_reads_a_name(self):
-		site = Site(conf=CONFIGURED)
+		site = Site(settings=CONFIGURED)
 		for name, doc in (
 			("on_update", certificate()),
 			("on_update", certificate(state="Draft", before="Approved")),
@@ -454,7 +476,7 @@ class TestByWhomIsARole(unittest.TestCase):
 
 class TestWhichSavesPost(unittest.TestCase):
 	def queued(self, name, doc, **kw):
-		site = Site(conf=CONFIGURED, **kw)
+		site = Site(settings=CONFIGURED, **kw)
 		site.event(name, doc)
 		before_commit = (len(site.jobs), len(site.callbacks))
 		site.commit()
@@ -466,7 +488,7 @@ class TestWhichSavesPost(unittest.TestCase):
 		self.assertEqual(kinds, [posts.RELEASED])
 
 	def test_the_job_goes_to_the_short_queue_with_the_facts_only(self):
-		site = Site(conf=CONFIGURED)
+		site = Site(settings=CONFIGURED)
 		site.event("on_update", certificate())
 		site.commit()
 		method, queue, kwargs = site.jobs[0]
@@ -520,7 +542,7 @@ class TestWhichSavesPost(unittest.TestCase):
 	def test_another_document_type_posts_nothing(self):
 		other = Certificate(doctype="Batch AMB", name="LOT-1", docstatus=0, batch_reference="LOT-1")
 		for name in ("on_update", "on_cancel", "on_submit"):
-			site = Site(conf=CONFIGURED)
+			site = Site(settings=CONFIGURED)
 			site.event(name, other)
 			# not judged at all: nothing queued, and no "not sent" line either
 			self.assertEqual((site.callbacks, site.lines), ([], []), name)
@@ -540,8 +562,8 @@ class TestWhichSavesPost(unittest.TestCase):
 
 
 class TestWhereThePostGoes(unittest.TestCase):
-	def test_the_sites_keys_name_the_bot_and_one_channel_per_kind(self):
-		site = Site(conf=CONFIGURED)
+	def test_the_settings_name_the_bot_and_one_channel_per_kind(self):
+		site = Site(settings=CONFIGURED)
 		site.posted("on_update", certificate())
 		site.posted("on_submit", certificate(state="Certificate Shared", before="Approved", docstatus=1))
 		self.assertEqual(
@@ -550,10 +572,10 @@ class TestWhereThePostGoes(unittest.TestCase):
 		)
 
 	def test_a_channel_may_be_named_by_its_channel_name(self):
-		site = Site(conf=dict(CONFIGURED, coa_quality_raven_channel="quality"))
+		site = Site(settings=dict(CONFIGURED, coa_quality_raven_channel="quality"))
 		self.assertEqual(site.posted("on_update", certificate())[0][1], "raven-quality")
 
-	def test_without_keys_the_bot_and_channels_of_the_sites_share_notification(self):
+	def test_without_settings_the_bot_and_channels_of_the_sites_share_notification(self):
 		for enabled in (1, 0):
 			site = Site(notifications=[site_notification(enabled, channels=("raven-quality", "raven-other"))])
 			sent = site.posted("on_update", certificate())
@@ -591,16 +613,108 @@ class TestWhereThePostGoes(unittest.TestCase):
 		site = Site(notifications=notifications)
 		self.assertEqual([m[1] for m in site.posted("on_update", certificate())], ["raven-quality"])
 
-	def test_a_key_wins_over_the_notification_each_by_itself(self):
+	def test_a_field_wins_over_the_notification_each_by_itself(self):
 		record = site_notification(0, channels=("raven-other",))
-		site = Site(conf={"coa_quality_raven_channel": "raven-quality"}, notifications=[record])
+		site = Site(settings={"coa_quality_raven_channel": "raven-quality"}, notifications=[record])
 		self.assertEqual(
 			[m[:2] for m in site.posted("on_update", certificate())], [("site-bot", "raven-quality")]
 		)
-		site = Site(conf={posts.BOT_KEY: "quality-bot"}, notifications=[record])
+		site = Site(settings={posts.BOT_FIELD: "quality-bot"}, notifications=[record])
 		self.assertEqual(
 			[m[:2] for m in site.posted("on_update", certificate())], [("quality-bot", "raven-other")]
 		)
+
+	def test_the_share_channel_empty_and_the_quality_channel_set(self):
+		"""Each field by itself: the share post does not go to the Quality channel. It goes to the channels of the
+		site's (disabled) share notification, and nowhere when there is none (one log line)."""
+		filled = {posts.BOT_FIELD: "quality-bot", "coa_quality_raven_channel": "raven-quality"}
+		shared = dict(state="Certificate Shared", before="Approved", docstatus=1)
+		site = Site(settings=filled, notifications=[site_notification(0, channels=("raven-other",))])
+		self.assertEqual(
+			[m[:2] for m in site.posted("on_submit", certificate(**shared))], [("quality-bot", "raven-other")]
+		)
+		site = Site(settings=filled)
+		self.assertEqual(site.posted("on_submit", certificate(**shared)), [])
+		self.assertEqual(len(site.lines), 1)
+		self.assertIn(
+			"TDS Settings coa_share_raven_channel is empty; no Raven Document Notification", site.lines[0]
+		)
+		self.assertIn("'bot': 'TDS Settings coa_raven_bot'", site.lines[0])
+		# and the lot posts of that site go to the Quality channel
+		self.assertEqual(
+			[m[:2] for m in site.posted("on_update", certificate())], [("quality-bot", "raven-quality")]
+		)
+
+	def test_the_site_config_keys_are_no_longer_read(self):
+		"""TASKS-433 item C.7 (decision 495): the keys set, TDS Settings empty: the keys are ignored."""
+		keys = {
+			"coa_raven_bot": "quality-bot",
+			"coa_quality_raven_channel": "raven-quality",
+			"coa_share_raven_channel": "raven-sales",
+		}
+		site = Site(conf=keys)
+		self.assertEqual(site.posted("on_update", certificate()), [])
+		shared = certificate(state="Certificate Shared", before="Approved", docstatus=1)
+		self.assertEqual(site.posted("on_submit", shared), [])
+		self.assertEqual(len(site.lines), 2)
+		for line in site.lines:
+			self.assertIn("no Raven bot or channel is configured", line)
+		# with the notification of the site they fall back to it, not to the keys
+		site = Site(conf=keys, notifications=[site_notification(0, channels=("raven-other",))])
+		self.assertEqual(
+			[m[:2] for m in site.posted("on_update", certificate())], [("site-bot", "raven-other")]
+		)
+		# nothing of the module reads the configuration file: every other test here runs on a stand-in site whose
+		# file refuses to be read (`Unread`)
+		with self.assertRaises(AssertionError):
+			Unread().get("coa_raven_bot")
+		self.assertNotIn("frappe.conf", inspect.getsource(posts))
+		self.assertFalse(hasattr(posts, "BOT_KEY") or hasattr(posts, "CHANNEL_KEY"))
+
+	def test_the_settings_are_read_as_stored_without_a_permission(self):
+		site = Site(
+			settings={posts.BOT_FIELD: " quality-bot ", "coa_quality_raven_channel": "", "other": "x"}
+		)
+		with site.running():
+			self.assertEqual(
+				posts.settings(),
+				{
+					"coa_raven_bot": "quality-bot",
+					"coa_share_raven_channel": None,
+					"coa_quality_raven_channel": None,
+				},
+			)
+		src = inspect.getsource(posts.settings)
+		self.assertIn("frappe.db.get_singles_dict(SETTINGS)", src)
+		for word in ("get_doc", "get_single(", "get_cached_doc", "has_permission", "check_permission"):
+			self.assertNotIn(word, src)
+
+	def test_the_three_fields_are_data_fields_in_one_section_of_the_settings(self):
+		"""Data, not Link: the settings are shipped to sites without Raven, where a Link to a Raven DocType has no
+		target."""
+		path = os.path.join(PKG, "amb_w_tds", "doctype", "tds_settings", "tds_settings.json")
+		with open(path, encoding="utf-8") as f:
+			meta = json.load(f)
+		self.assertEqual(meta["issingle"], 1)
+		fields = sorted(meta["fields"], key=lambda field: field["idx"])
+		self.assertEqual([field["idx"] for field in fields], list(range(1, len(fields) + 1)))
+		self.assertEqual(
+			[(field["fieldname"], field["fieldtype"]) for field in fields[-4:]],
+			[
+				("coa_raven_section", "Section Break"),
+				(posts.BOT_FIELD, "Data"),
+				(posts.CHANNEL_FIELD[posts.RELEASED], "Data"),
+				(posts.CHANNEL_FIELD[posts.SHARED], "Data"),
+			],
+		)
+		self.assertEqual(posts.CHANNEL_FIELD[posts.WITHDRAWN], posts.CHANNEL_FIELD[posts.RELEASED])
+		for field in fields[-4:]:
+			self.assertTrue(field["label"] and field["description"], field["fieldname"])
+			self.assertFalse(field["reqd"] or field["hidden"] or field["read_only"] or field["options"])
+		for field in meta["fields"]:
+			self.assertFalse(
+				field["fieldtype"] == "Link" and str(field["options"]).startswith("Raven"), field["fieldname"]
+			)
 
 	def test_nothing_configured_nothing_posted_and_one_log_line(self):
 		site = Site()
@@ -610,7 +724,7 @@ class TestWhereThePostGoes(unittest.TestCase):
 		site.log_error.assert_not_called()
 
 	def test_a_channel_that_does_not_exist_gets_no_post(self):
-		site = Site(conf=dict(CONFIGURED, coa_quality_raven_channel="no-such-channel"))
+		site = Site(settings=dict(CONFIGURED, coa_quality_raven_channel="no-such-channel"))
 		self.assertEqual(site.posted("on_update", certificate()), [])
 		self.assertEqual(len(site.lines), 1)
 
@@ -634,7 +748,7 @@ class TestNeverTwoSharePosts(unittest.TestCase):
 		site, sent = self.share(notifications=[site_notification(1)])
 		self.assertEqual(sent, [])
 		self.assertEqual(site.lines, [])  # on purpose: nothing to log
-		site, sent = self.share(conf=CONFIGURED, notifications=[site_notification(1)])
+		site, sent = self.share(settings=CONFIGURED, notifications=[site_notification(1)])
 		self.assertEqual(sent, [])
 
 	def test_when_it_is_disabled_the_text_of_this_app_is_the_share_post(self):
@@ -662,7 +776,7 @@ class TestAPostNeverBlocks(unittest.TestCase):
 
 	def test_raven_is_not_installed(self):
 		for name, doc in self.EVENTS:
-			site = Site(installed=False, conf=CONFIGURED)
+			site = Site(installed=False, settings=CONFIGURED)
 			site.event(name, doc())
 			self.assertEqual(site.callbacks, [], name)  # nothing waits for the commit: no job on such a site
 			site.commit()
@@ -671,7 +785,7 @@ class TestAPostNeverBlocks(unittest.TestCase):
 
 	def test_raven_fails_to_send(self):
 		for name, doc in self.EVENTS:
-			site = Site(conf=CONFIGURED)
+			site = Site(settings=CONFIGURED)
 			site.bots["quality-bot"].fails = RuntimeError("Raven said no")
 			self.assertEqual(site.posted(name, doc()), [])
 			self.assertEqual(len(site.lines), 1, name)
@@ -681,7 +795,7 @@ class TestAPostNeverBlocks(unittest.TestCase):
 
 	def test_the_job_cannot_be_queued(self):
 		for name, doc in self.EVENTS:
-			site = Site(conf=CONFIGURED)
+			site = Site(settings=CONFIGURED)
 			site.enqueue_fails = ConnectionError("no queue")
 			self.assertEqual(site.posted(name, doc()), [])
 			self.assertEqual(len(site.lines), 1, name)
@@ -689,7 +803,7 @@ class TestAPostNeverBlocks(unittest.TestCase):
 
 	def test_the_facts_cannot_be_read(self):
 		for name, doc in self.EVENTS:
-			site = Site(conf=CONFIGURED)
+			site = Site(settings=CONFIGURED)
 			site.get_roles = mock.Mock(side_effect=RuntimeError("no roles"))
 			self.assertEqual(site.posted(name, doc()), [])
 			self.assertEqual(len(site.lines), 1, name)
@@ -697,7 +811,7 @@ class TestAPostNeverBlocks(unittest.TestCase):
 
 	def test_the_list_of_apps_cannot_be_read(self):
 		for name, doc in self.EVENTS:
-			site = Site(conf=CONFIGURED)
+			site = Site(settings=CONFIGURED)
 			site.get_installed_apps = mock.Mock(side_effect=RuntimeError("no apps"))
 			self.assertEqual(site.posted(name, doc()), [])
 			self.quiet(site)
@@ -705,21 +819,21 @@ class TestAPostNeverBlocks(unittest.TestCase):
 	def test_a_document_the_rules_cannot_read(self):
 		broken = Certificate(doctype="COA AMB", name="CERT-1", docstatus=0)
 		broken.is_new = mock.Mock(side_effect=RuntimeError("not a document"))
-		site = Site(conf=CONFIGURED)
+		site = Site(settings=CONFIGURED)
 		broken[rules.STATE_FIELD["COA AMB"]] = "Approved"
 		self.assertEqual(site.posted("on_update", broken), [])
 		self.assertEqual(len(site.lines), 1)
 		self.quiet(site)
 
 	def test_the_log_itself_fails(self):
-		site = Site(conf=CONFIGURED)
+		site = Site(settings=CONFIGURED)
 		site.logger = mock.Mock(side_effect=RuntimeError("no log"))
 		site.bots["quality-bot"].fails = RuntimeError("Raven said no")
 		self.assertEqual(site.posted("on_update", certificate()), [])
 
 	def test_the_job_without_raven_does_nothing(self):
 		"""Raven uninstalled between the save and the job."""
-		site = Site(conf=CONFIGURED)
+		site = Site(settings=CONFIGURED)
 		site.event("on_update", certificate())
 		site.commit()
 		site.installed = False

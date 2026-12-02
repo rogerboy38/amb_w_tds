@@ -120,7 +120,7 @@ class TestTheLineIsWritten(WithTheFrameworksLogger):
 		site.msgprint.assert_not_called()
 
 	def test_a_send_that_raises_writes_its_line_and_blocks_nothing(self):
-		site = posts_tests.Site(conf=posts_tests.CONFIGURED)
+		site = posts_tests.Site(settings=posts_tests.CONFIGURED)
 		site.logger = frappe.logger
 		site.bots["quality-bot"].fails = RuntimeError("Raven said no")
 		self.assertEqual(site.posted("on_submit", posts_tests.certificate(state="Certificate Shared")), [])
@@ -130,7 +130,7 @@ class TestTheLineIsWritten(WithTheFrameworksLogger):
 		site.log_error.assert_not_called()
 
 	def test_a_post_that_is_sent_writes_no_line(self):
-		site = posts_tests.Site(conf=posts_tests.CONFIGURED)
+		site = posts_tests.Site(settings=posts_tests.CONFIGURED)
 		site.logger = frappe.logger
 		self.assertEqual(len(site.posted("on_update", posts_tests.certificate())), 1)
 		self.assertIn(self.lines(), (None, []))

@@ -26,13 +26,18 @@ level a site writes by default: `not_posted`), never an Error Log and never a me
 
 WHICH CHANNEL AND BOT (never typed into this code; `where`):
 
-1. the site's own configuration keys (site_config.json), when set: `coa_raven_bot` (a Raven Bot),
-   `coa_quality_raven_channel` (the lot posts) and `coa_share_raven_channel` (the share post); a channel is named
-   by its id or by its channel name;
-2. else what the site already has: the Raven Document Notification of COA AMB on "Submit" (the site's own share
-   post: its `sender` bot and its static Channel recipients), enabled or not, the enabled one first.
+1. TDS Settings, section "Raven posts of the certificates" (TASKS-433 item C.7, decision 495), each field by
+   itself when filled: `coa_raven_bot` (the Raven Bot, by the name of its record), `coa_quality_raven_channel` (the
+   lot posts) and `coa_share_raven_channel` (the share post); a channel is named by its id or by its channel name
+   (`channel_id`). They are Data fields, not Links: the settings are shipped to every site, and a Link to a DocType
+   of an app that is not installed cannot be saved or customised there. The settings are read in the job, straight
+   from the stored values (`settings`): no permission of a user is asked.
+2. for a field left empty, what the site already has: the Raven Document Notification of COA AMB on "Submit" (the
+   site's own share post: its `sender` bot and its static Channel recipients), enabled or not, the enabled one
+   first.
 
-With neither, nothing is posted (one log line).
+With neither, nothing is posted (one log line). The three keys of the same names in site_config.json, which
+TASKS-427 read first, are NOT read any more: a site that had set them types the values into TDS Settings.
 
 THE SHARE POST AND THE SITE'S OWN ONE. No code and no fixture of this app wrote the share post before this item: on
 the sites it is a Raven Document Notification record, whose text is a template in the site's database. While such a
@@ -54,9 +59,11 @@ NOTIFICATION_RECIPIENTS = "Raven Document Notification Recipients"
 SHARED_CERTIFICATE = "COA AMB"
 SHARE_EVENT = "Submit"
 
-BOT_KEY = "coa_raven_bot"
+# TASKS-433 item C.7 (decision 495): the three fields of TDS Settings (a Single)
+SETTINGS = "TDS Settings"
+BOT_FIELD = "coa_raven_bot"
 SHARED, RELEASED, WITHDRAWN = "shared", "released", "withdrawn"
-CHANNEL_KEY = {
+CHANNEL_FIELD = {
 	SHARED: "coa_share_raven_channel",
 	RELEASED: "coa_quality_raven_channel",
 	WITHDRAWN: "coa_quality_raven_channel",
@@ -238,21 +245,38 @@ def channel_id(value):
 	return named[0] if len(named) == 1 else None
 
 
+def settings():
+	"""The three fields of TDS Settings as stored, each a text or None. Read from the Single's stored values, so
+	without a permission of the job's user, and without an error on a site where a field was never saved."""
+	stored = frappe.db.get_singles_dict(SETTINGS) or {}
+	return {
+		field: cstr(stored.get(field)).strip() or None
+		for field in (BOT_FIELD, *dict.fromkeys(CHANNEL_FIELD.values()))
+	}
+
+
+def _source(field, value, notification):
+	"""Where a bot or a channel was looked for, for the log line of a post that is not sent."""
+	if value:
+		return f"{SETTINGS} {field}"
+	if notification.get("name"):
+		return f"{SETTINGS} {field} is empty; {NOTIFICATION} {notification.get('name')}"
+	return f"{SETTINGS} {field} is empty; no {NOTIFICATION} of {SHARED_CERTIFICATE} on {SHARE_EVENT}"
+
+
 def where(kind, notification=None):
-	"""-> {"bot", "channels", "source"}: the bot and the channels of a post of `kind` (see the module's text). The
-	site's own keys first, each by itself; what a key does not give comes from the site's share notification."""
-	conf = frappe.conf
-	bot, channel = conf.get(BOT_KEY), conf.get(CHANNEL_KEY[kind])
+	"""-> {"bot", "channels", "source"}: the bot and the channels of a post of `kind` (see the module's text). TDS
+	Settings first, each field by itself; what a field does not give comes from the site's share notification."""
+	stored = settings()
+	bot, channel = stored.get(BOT_FIELD), stored.get(CHANNEL_FIELD[kind])
 	notification = notification or {}
 	channels = [channel] if channel else list(notification.get("channels") or [])
 	return {
 		"bot": bot or notification.get("sender") or None,
 		"channels": list(dict.fromkeys(c for c in (channel_id(c) for c in channels) if c)),
 		"source": {
-			"bot": f"site_config {BOT_KEY}" if bot else f"{NOTIFICATION} {notification.get('name')}",
-			"channels": f"site_config {CHANNEL_KEY[kind]}"
-			if channel
-			else f"{NOTIFICATION} {notification.get('name')}",
+			"bot": _source(BOT_FIELD, bot, notification),
+			"channels": _source(CHANNEL_FIELD[kind], channel, notification),
 		},
 	}
 
