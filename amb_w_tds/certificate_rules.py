@@ -722,7 +722,9 @@ def note_filler_of_row(doc, method=None):
 			owners.add((stored.parenttype, stored.parent))
 	if not changed:
 		return
-	for parenttype, parent in sorted(o for o in owners if o[0] in STATE_FIELD and o[1]):
+	# second read, finding 2: a parenttype is a certificate as the database compares it ("coa amb", "COA AMB ")
+	owners = {(certificate_type(t), p) for t, p in owners}
+	for parenttype, parent in sorted(o for o in owners if o[0] and o[1]):
 		_note_filler_on_stored(parenttype, parent)
 		_clear_stored_signature(parenttype, parent, _("its results"))  # TASKS-388 (decision 331)
 
@@ -743,7 +745,8 @@ def note_customer_row(doc, method=None):
 		owners.add((doc.get("parenttype"), doc.get("parent")))
 	if stored:
 		owners.add((stored.get("parenttype"), stored.get("parent")))
-	owners = sorted(o for o in owners if o[0] in STATE_FIELD and o[1])
+	# second read, finding 2: a parenttype is a certificate as the database compares it ("coa amb", "COA AMB ")
+	owners = sorted({(certificate_type(t), p) for t, p in owners if certificate_type(t) and p})
 	if not owners:
 		return
 	if method == "on_trash":

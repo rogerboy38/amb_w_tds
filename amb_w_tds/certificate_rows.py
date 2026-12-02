@@ -96,6 +96,7 @@ PARENT_DOCTYPES = (
 # is skipped), a save of a submitted document, a cancel.
 TAKING_EVENTS = ("before_validate", "before_update_after_submit", "before_cancel")
 TAKING_SENTENCE = "A row of certificate {0} cannot be taken into {1} {2}; nothing was saved."
+MISSPELLED_SENTENCE = "The parent type of a row of {0} must be written exactly as {0}; nothing was saved."
 
 
 def stored_row(doc):
@@ -117,13 +118,28 @@ def owners(doc, stored="read"):
 	found = {(doc.get("parenttype"), doc.get("parent"))}
 	if stored:
 		found.add((stored.get("parenttype"), stored.get("parent")))
-	return sorted((t, n or "") for t, n in found if t in CERTIFICATES)
+	# second read, finding 2: a parenttype is a certificate as the database compares it ("coa amb", "COA AMB ")
+	found = {(rules.certificate_type(t), n or "") for t, n in found}
+	return sorted((t, n) for t, n in found if t)
+
+
+def refuse_misspelled_parenttype(doc):
+	"""Review of TASKS-433 (second read), finding 2: a row sent BY ITSELF whose `parenttype` names a certificate as
+	the database compares it but is not that DocType's exact name ("coa amb", "COA AMB ") is refused. The database
+	would file it under the certificate, while a rule that compared the text exactly would not see it; such a
+	spelling is never legitimate (the framework writes the exact name of the parent). Called first by both rules of
+	this module, so at every event of every row DocType of the certificates."""
+	sent = doc.get("parenttype")
+	certificate = rules.certificate_type(sent)
+	if certificate and sent != certificate:
+		frappe.throw(_(MISSPELLED_SENTENCE).format(certificate), title=_("Not permitted"))
 
 
 def refuse_restricted(doc, method=None, *args, **kwargs):
 	"""doc_events hook, first at every event of every row DocType of the customer certificate (and called first by
 	the controller of `COA Filler`): the user who may only share writes no row of a customer certificate by
 	itself. The sentence is the rule's own, naming the certificate, not the row."""
+	refuse_misspelled_parenttype(doc)
 	for parenttype, parent in owners(doc):
 		role = sales_only_shares.restricted_role(parenttype)
 		if role:
@@ -157,6 +173,7 @@ def is_settled(doc, method=None):
 def refuse_once_settled(doc, method=None, *args, **kwargs):
 	"""doc_events hook on every row DocType of the certificates, after `refuse_restricted`: nobody writes a row of
 	a shared or cancelled certificate by itself (see the module's text). No role, user or flag is read."""
+	refuse_misspelled_parenttype(doc)
 	if is_settled(doc, method):
 		frappe.throw(_(SETTLED_SENTENCE), title=_("Not permitted"))
 

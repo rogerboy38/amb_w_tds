@@ -113,3 +113,4 @@
 "User","Usuario","COA Filler"
 "Role","Rol","COA Filler"
 "A row of certificate {0} cannot be taken into {1} {2}; nothing was saved.","Una fila del certificado {0} no puede pasar a {1} {2}; no se guardó nada.",""
+"The parent type of a row of {0} must be written exactly as {0}; nothing was saved.","El tipo de documento padre de una fila de {0} debe escribirse exactamente como {0}; no se guardó nada.",""

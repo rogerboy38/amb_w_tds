@@ -85,8 +85,10 @@ LOCKED_CHILD_DOCTYPES = ("COA Quality Test Parameter", "SPC Batch Parameter")
 
 def _is_approved_certificate(doctype, name):
     """True when `name` is a certificate of type `doctype` (COA AMB2 or COA AMB) that is Approved and not submitted,
-    read from the database."""
-    if not name or doctype not in STATE_FIELD:
+    read from the database. `doctype` is compared as the database compares it (review of TASKS-433, second read,
+    finding 2: a row stored with "coa amb" or "COA AMB " as its parenttype belongs to COA AMB)."""
+    doctype = certificate_rules.certificate_type(doctype)
+    if not name or not doctype:
         return False
     field = STATE_FIELD[doctype]
     row = frappe.db.get_value(doctype, name, [field, "docstatus"], as_dict=True)
@@ -141,8 +143,10 @@ def refuse_taking_rows_of_approved(doc, method=None):
             fields=["name", "parent", "parenttype"],
         )
         for row in stored:
-            if row.parenttype == doc.doctype and row.parent == doc.name:
-                continue  # the certificate's own rows: its own lock judges that save
+            if certificate_rules.certificate_type(row.parenttype) == doc.doctype and certificate_rules.folded(
+                row.parent
+            ) == certificate_rules.folded(doc.name):
+                continue  # the certificate's own rows (as the database compares them): its own lock judges that save
             if _is_approved_certificate(row.parenttype, row.parent):
                 frappe.throw(
                     _("Row {0} belongs to COA {1}, which is Approved: it cannot be moved to {2} {3}. A Quality Manager must Reject that certificate to Draft first.").format(

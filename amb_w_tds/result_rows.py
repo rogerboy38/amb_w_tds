@@ -68,7 +68,9 @@ def refuse_row_without_parameter(doc, method=None):
 	"""`before_validate` of the result row DocType: a row of a certificate's results saved or inserted BY ITSELF is
 	refused when it has no parameter (after the Approved lock and before the filler is named: hooks.py). Rows of any other
 	parent, and rows of another table, are not judged."""
-	if doc.get("parenttype") not in rules.STATE_FIELD or doc.get("parentfield") != rules.RESULT_TABLE:
+	# review of TASKS-433 (second read), finding 2: the parenttype as the database compares it
+	parenttype = rules.certificate_type(doc.get("parenttype"))
+	if not parenttype or doc.get("parentfield") != rules.RESULT_TABLE:
 		return
 	if has_no_parameter(doc):
-		_refuse(doc.get("parenttype"), doc.get("parent"), [cint(doc.get("idx")) or 1])
+		_refuse(parenttype, doc.get("parent"), [cint(doc.get("idx")) or 1])
