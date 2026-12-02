@@ -650,7 +650,16 @@ def _note_filler_on_stored(parenttype, parent):
 	if not stored:
 		return
 	place = {"parent": parent, "parenttype": parenttype, "parentfield": FILLERS_TABLE}
-	rows = frappe.get_all(FILLER_ROW_DOCTYPE, filters=place, fields=["user", "idx"], order_by="idx asc")
+	# Review of TASKS-433, finding 3: the stored filler rows are read under a lock too, AFTER the certificate's own
+	# row lock. A plain read here answers from the view this transaction opened at its first read, so a second
+	# request that waited for the lock above would not see the row the first one committed meanwhile, and would
+	# write a second row for the same user, or a row with the same `idx`. A locking read answers with what is
+	# committed now. (With the database's snapshot isolation on, the second request gets the framework's "record
+	# has changed since last read" at the lock above and nothing of it is written: the accepted "save again",
+	# decision 483.)
+	rows = frappe.db.get_values(
+		FILLER_ROW_DOCTYPE, place, ["user", "idx"], as_dict=True, order_by="idx asc", for_update=True
+	)
 	last = max([cint(row.get("idx")) for row in rows], default=0)
 	new = []
 	if not _same_user(stored.get("filled_by"), user) and not _listed(rows, stored.get("filled_by")):

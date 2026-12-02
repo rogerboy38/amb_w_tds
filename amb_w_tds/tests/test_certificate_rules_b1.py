@@ -228,11 +228,13 @@ def site(
 	certificate's specification (TASKS-425 item G.1: read at Review and at the final approval; none by default, so a
 	certificate without grade rows is judged as before). `stored_filler_rows` (TASKS-433 item C.8) maps (certificate type, name) to the rows of its
 	stored table "Filled By (all)", for the two readers that ask the database for them (an amendment's original; a
-	row saved by itself); a filler row inserted directly is recorded in `fake.filler_rows_inserted`."""
+	row saved by itself, which reads them under a lock: recorded in `fake.filler_rows_locked`); a filler row inserted
+	directly is recorded in `fake.filler_rows_inserted`."""
 	asked = []
 	below = below or {}
 	stored_filler_rows = stored_filler_rows or {}
 	filler_rows_inserted = []
+	filler_rows_locked = []
 
 	def get_all(doctype, filters=None, pluck=None, **kw):
 		if doctype == rules.SPECIFICATION_ROW_DOCTYPE:
@@ -250,6 +252,14 @@ def site(
 		if doctype == "Batch AMB":
 			return [name for parent in filters["parent_batch_amb"][1] for name in below.get(parent, ())]
 		return list({"Batch": batches, "Quality Inspection": rejected, "Non Conformance": ncs}[doctype])
+
+	def get_values(doctype, filters, fields, as_dict=False, order_by=None, for_update=False):
+		"""Review of TASKS-433, finding 3: a row saved by itself reads the stored filler rows under a lock."""
+		assert doctype == rules.FILLER_ROW_DOCTYPE and filters["parentfield"] == rules.FILLERS_TABLE, doctype
+		assert (as_dict, order_by, for_update) == (True, "idx asc", True), (as_dict, order_by, for_update)
+		filler_rows_locked.append((filters["parenttype"], filters["parent"]))
+		rows = stored_filler_rows.get((filters["parenttype"], filters["parent"]), ())
+		return [frappe._dict({f: r.get(f) for f in fields}) for r in rows]
 
 	def has_field(dt, f):
 		if dt == "Batch":
@@ -275,8 +285,10 @@ def site(
 			# TASKS-397 (decision 349): the original "COA-0" the amendments here name is readable and filled by no
 			# one, so an amendment starts with an empty list as before; nothing else is stored.
 			get_value=mock.Mock(side_effect=_original_coa_0),
+			get_values=get_values,
 			set_value=mock.Mock(),
 		),
+		filler_rows_locked=filler_rows_locked,
 		asked=asked,
 	)
 	with ExitStack() as stack:
