@@ -413,6 +413,141 @@ class TestTheInternalCertificateWritesNothing(unittest.TestCase):
 			self.assertNotIn(path, hooks.doc_events["COA AMB2"].get(event, []))
 
 
+class Item(dict):
+	"""What `keep_stored` reads and sets of an Item that is being saved."""
+
+	def __init__(self, name="ITEM-1", new=False, doctype="Item", **values):
+		super().__init__(values)
+		self.name, self.doctype, self._new = name, doctype, new
+
+	def is_new(self):
+		return self._new
+
+	def set(self, key, value):
+		self[key] = value
+
+
+class TestASaveOfTheItemNeverChangesTheThreeFields(unittest.TestCase):
+	"""Review of TASKS-427, finding 1: the approval and the cancel leave the Item's `modified` alone, so a form opened
+	before them saves without a conflict; what it carries for the three fields is not what is stored."""
+
+	def save(self, site, item):
+		reads = []
+		get_value = site.db.get_value
+		site.db.get_value = lambda *a, **kw: reads.append((a, kw)) or get_value(*a, **kw)
+		writes = list(site.writes)
+		with mock.patch.object(last, "frappe", site):
+			last.keep_stored(item, "before_validate")
+		site.db.get_value = get_value
+		self.assertEqual(site.writes, writes)  # the event sets the document; it writes nothing itself
+		return reads
+
+	def test_a_form_opened_before_a_cancel_does_not_bring_the_cancelled_certificate_back(self):
+		site = Site()
+		site.approve("COA-1", "2026-11-20")
+		site.share("COA-1")
+		form = Item(item_name="Opened before the cancel", **site.items["ITEM-1"])
+		site.cancel("COA-1")
+		self.assertEqual(site.items["ITEM-1"], EMPTY)
+		self.save(site, form)
+		self.assertEqual(form, dict(EMPTY, item_name="Opened before the cancel"))
+
+	def test_a_form_opened_before_an_approval_does_not_bring_the_older_certificate_back(self):
+		site = Site()
+		site.approve("COA-1", "2026-11-20")
+		form = Item(**site.items["ITEM-1"])
+		site.approve("COA-2", "2026-11-25", result="Fail")
+		self.save(site, form)
+		self.assertEqual(form, shown("COA-2", "2026-11-25", "Fail"))
+
+	def test_values_typed_by_an_api_client_are_not_taken(self):
+		site = Site()
+		site.approve("COA-1", "2026-11-20")
+		for sent in (shown("COA-9", "2020-01-01", "Fail"), dict(EMPTY), {}, {"last_coa_result": "Fail"}):
+			with self.subTest(sent=sent):
+				item = Item(**sent)
+				self.save(site, item)
+				self.assertEqual(item, shown("COA-1", "2026-11-20"))
+
+	def test_it_is_one_read_of_the_three_columns(self):
+		site = Site()
+		site.approve("COA-1", "2026-11-20")
+		reads = self.save(site, Item(**EMPTY))
+		self.assertEqual(reads, [(("Item", "ITEM-1", list(last.FIELDS)), {"as_dict": True})])
+		self.assertEqual(site.queries, [])  # no certificate is read
+
+	def test_a_new_item_starts_with_the_three_empty_whatever_was_sent(self):
+		site = Site()
+		site.approve("COA-1", "2026-11-20")
+		# also when it is sent under the name of an Item that exists: nothing stored is read for a new Item
+		for name in ("ITEM-NEW", "ITEM-1"):
+			item = Item(name=name, new=True, item_name="New", **shown("COA-1", "2026-11-20"))
+			self.assertEqual(self.save(site, item), [])
+			self.assertEqual(item, dict(EMPTY, item_name="New"))
+
+	def test_an_item_that_is_not_stored_gets_the_three_empty(self):
+		site = Site()
+		item = Item(name="ITEM-GONE", **shown("COA-1", "2026-11-20"))
+		self.save(site, item)
+		self.assertEqual(item, EMPTY)
+
+	def test_a_site_without_the_fields_is_left_alone(self):
+		sent = shown("COA-9", "2020-01-01")
+		for missing in last.FIELDS:
+			present = tuple(f for f in last.FIELDS if f != missing)
+			for site in (Site(meta_fields=present), Site(columns=present), Site(meta_fields=(), columns=())):
+				for new in (False, True):
+					with self.subTest(missing=missing, new=new):
+						item = Item(new=new, **sent)
+						self.assertEqual(self.save(site, item), [])
+						self.assertEqual(item, sent)
+
+	def test_a_document_of_another_type_is_not_touched(self):
+		site = Site()
+		item = Item(doctype="Item Group", **shown("COA-9", "2020-01-01"))
+		self.assertEqual(self.save(site, item), [])
+		self.assertEqual(item, shown("COA-9", "2020-01-01"))
+
+	def test_the_certificates_own_write_still_reaches_the_item_and_saves_none(self):
+		"""The writer is `db.set_value`: no Item document, so no doc event of Item stands in its way."""
+		site = Site()
+		with mock.patch.object(last, "keep_stored", side_effect=AssertionError("no Item is saved")):
+			site.approve("COA-1", "2026-11-20")
+		self.assertEqual(site.items["ITEM-1"], shown("COA-1", "2026-11-20"))
+		self.assertEqual(site.writes[-1][2], {"update_modified": False})
+
+	def test_the_event_is_before_validate_of_item(self):
+		hooks = importlib.import_module("amb_w_tds.hooks")
+		self.assertEqual(
+			hooks.doc_events["Item"]["before_validate"], "amb_w_tds.item_last_certificate.keep_stored"
+		)
+		self.assertEqual(list(hooks.doc_events["Item"]), ["before_insert", "before_validate"])
+
+	def test_the_framework_runs_that_event_also_when_validation_is_skipped(self):
+		"""The framework's own `run_before_save_methods`, run on a stand-in document: `before_validate` is run for a
+		save and for a submit before `ignore_validate` is looked at; `validate` is not run under that flag."""
+		from frappe.model.document import Document
+
+		for action in ("save", "submit"):
+			for ignore in (True, False):
+				ran = []
+				doc = types.SimpleNamespace(
+					_action=action,
+					flags=frappe._dict(ignore_validate=ignore),
+					reset_seen=lambda: None,
+					run_method=lambda method, *a, _ran=ran, **kw: _ran.append(method),
+					set_title_field=lambda: None,
+					meta=types.SimpleNamespace(title_field=None, istable=0),
+				)
+				try:
+					Document.run_before_save_methods(doc)
+				except AttributeError:
+					pass  # what the framework does after the methods (titles) is not this test's business
+				with self.subTest(action=action, ignore=ignore):
+					self.assertEqual(ran[0], "before_validate")
+					self.assertEqual("validate" in ran, not ignore)
+
+
 def _json(*parts):
 	with open(os.path.join(PKG, *parts), encoding="utf8") as f:
 		return json.load(f)

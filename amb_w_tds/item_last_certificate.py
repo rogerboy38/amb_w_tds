@@ -27,6 +27,17 @@ with no Error Log, when there is nothing to write on: the certificate names no p
 or the site does not have the three fields yet (the Custom Field or its column; `fields_on_site`). Nothing is
 caught: any other error is a fault of the database and fails the approval or the cancel with it, as the lot write
 does, so that the Item never shows a certificate whose approval was rolled back.
+
+A SAVE OF THE ITEM NEVER CHANGES THE THREE FIELDS (review of TASKS-427, finding 1). Because the write above leaves
+the Item's `modified` alone, somebody who has the Item open (or an API client that holds the whole Item) gets no
+"document has been modified" when they save after an approval or a cancel, and read-only is a rule of the form
+only: their save would write the three old values back. So `keep_stored` runs as a `before_validate` doc event of
+Item (hooks.py), which the framework runs for every insert and save, also for one that skips `validate`
+(`flags.ignore_validate`: `Document.run_before_save_methods`): on a save of an existing Item the three fields of
+the document are put back to what is stored (one read of the three columns), and a new Item starts with the three
+empty, whatever was sent (a copy carries none anyway: they are `no_copy`). Nothing is refused and nothing is
+said: the save goes on with the stored values, so no Version line is written for them. The code above is not
+affected: it writes with `frappe.db.set_value`, which saves no Item and runs no doc event.
 """
 
 import frappe
@@ -133,3 +144,14 @@ def on_trash(doc, method=None):
 	cancel; a draft never was on its Item)."""
 	if doc.doctype == CERTIFICATE and cint(doc.docstatus) == 0 and rules.state_of(doc) == rules.APPROVED:
 		restore(doc)
+
+
+def keep_stored(doc, method=None):
+	"""`before_validate` of Item: a save of the Item never changes the three fields (see the module's text). An
+	existing Item keeps what is stored, a new Item starts with the three empty. Skipped when the site does not
+	have the fields."""
+	if doc.doctype != ITEM or not fields_on_site():
+		return
+	stored = None if doc.is_new() else frappe.db.get_value(ITEM, doc.name, list(FIELDS), as_dict=True)
+	for field in FIELDS:
+		doc.set(field, (stored or NOTHING).get(field))

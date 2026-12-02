@@ -112,8 +112,13 @@ doc_events = {
     # TASKS-397 (decision 350): a new variant takes its template's "Allow Sales" once, on insert only (never at a
     # later save, never at a save of the template). Works whether or not `is_sales_item` is on Item Variant
     # Settings' copy list (runs after ERPNext's copy); Item Variant Settings is not changed.
+    # Review of TASKS-427, finding 1: a save of an Item never changes its three last-certificate fields (they are
+    # written by the customer certificate's approval and cancel only, without moving the Item's timestamp, so a stale
+    # form would save the old values back). `before_validate` runs for every insert and save, also under
+    # `ignore_validate`; on an insert it runs after `before_insert`.
     "Item": {
         "before_insert": "amb_w_tds.item_variant_sales.copy_allow_sales_from_template",
+        "before_validate": "amb_w_tds.item_last_certificate.keep_stored",
     },
 
     # ---- Selling-edge Pack Plan (§1c, design 2026-07-06 + 1b-FINAL) --------

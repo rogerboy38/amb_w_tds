@@ -362,7 +362,10 @@ class TestANewVariantTakesItsTemplatesAllowSalesOnce(unittest.TestCase):
 			ivs.copy_allow_sales_from_template(changed, "before_insert")
 			self.assertEqual(changed.is_sales_item, 0)
 			db.get_value.assert_not_called()
-		self.assertEqual(set(hooks.doc_events["Item"]), {"before_insert"})
+		path = "amb_w_tds.item_variant_sales.copy_allow_sales_from_template"
+		self.assertEqual(
+			[ev for ev, fns in hooks.doc_events["Item"].items() if path in fns], ["before_insert"]
+		)
 
 	def test_a_non_variant_item_keeps_its_default(self):
 		for value in (1, 0):
@@ -385,7 +388,12 @@ class TestANewVariantTakesItsTemplatesAllowSalesOnce(unittest.TestCase):
 
 	def test_the_hook_is_wired_on_item_before_insert_only(self):
 		path = "amb_w_tds.item_variant_sales.copy_allow_sales_from_template"
-		self.assertEqual(hooks.doc_events["Item"], {"before_insert": path})
+		self.assertEqual(hooks.doc_events["Item"]["before_insert"], path)
+		# the Item's other event is not this function (review of TASKS-427, finding 1: the last-certificate fields)
+		self.assertEqual(
+			{ev: fns for ev, fns in hooks.doc_events["Item"].items() if ev != "before_insert"},
+			{"before_validate": "amb_w_tds.item_last_certificate.keep_stored"},
+		)
 		module, name = path.rsplit(".", 1)
 		self.assertIs(getattr(__import__(module, fromlist=[name]), name), ivs.copy_allow_sales_from_template)
 		wired = [
