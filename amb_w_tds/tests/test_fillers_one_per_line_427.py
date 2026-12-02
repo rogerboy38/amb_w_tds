@@ -120,7 +120,16 @@ class TestTheTextListIsReadAndNoLongerWritten(unittest.TestCase):
 		src = inspect.getsource(rules)
 		self.assertEqual(
 			[line.strip() for line in src.splitlines() if re.search(r"setattr\(\w+, FILLERS_FIELD", line)],
-			["setattr(doc, FILLERS_FIELD, before.get(FILLERS_FIELD) if before else None)"],
+			["setattr(doc, FILLERS_FIELD, text)"],
+		)
+		# `text` there is the stored value and nothing else: the stored document's, or the database's
+		keep = inspect.getsource(rules.keep_stored_fillers).split('"""')[-1]
+		self.assertEqual(
+			sorted(line.strip() for line in keep.splitlines() if re.match(r"\s*text = ", line)),
+			[
+				"text = before.get(FILLERS_FIELD) if before else None",
+				"text = frappe.db.get_value(doc.doctype, doc.name, FILLERS_FIELD)",
+			],
 		)
 		for writer in (rules.set_filled_by, rules._note_filler_on_stored):
 			self.assertNotIn("FILLERS_FIELD", inspect.getsource(writer).split('"""')[-1], writer.__name__)

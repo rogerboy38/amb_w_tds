@@ -534,6 +534,27 @@ class TestTheTableCannotBeWrittenByACaller(unittest.TestCase):
 					d.validate()
 			self.assertIn(IN_THE_LIST, str(refused.exception), doctype)
 
+	def test_a_stored_certificate_without_a_loaded_stored_document_reads_its_rows_and_text(self):
+		"""The event run outside a save (the framework loads the stored document only in a save): the stored rows
+		and the stored text are read from the database; a stored certificate never ends with fewer rows than it
+		has, and a stored AMENDMENT is not started again from its original's rows."""
+		stored_rows = [
+			filler_row(A, "Quality User", EARLIER, name="filler-1", idx=1),
+			filler_row(B, "Quality Manager", EARLIER, name="filler-2", idx=2),
+		]
+		for doctype in BOTH:
+			for amended_from in (None, "COA-0"):
+				with self.subTest(doctype=doctype, amended_from=amended_from):
+					d = cert(doctype, amended_from=amended_from, **{TABLE: [], TEXT: C})
+					d._doc_before_save = None
+					with site(user=C, stored_filler_rows={(doctype, "COA-1"): stored_rows}) as fake:
+						fake.db.get_value = mock.Mock(return_value=f"{A} {B}")
+						rows = rules.keep_stored_fillers(d)
+					self.assertEqual(as_stored(d.fillers), STORED_ROWS)
+					self.assertEqual(as_stored(rows), STORED_ROWS)
+					self.assertEqual(d.__dict__[TEXT], f"{A} {B}")
+					fake.db.get_value.assert_called_once_with(doctype, "COA-1", TEXT)
+
 	def test_the_frameworks_document_gets_the_rows_through_its_own_set(self):
 		"""On a site the document knows its table: the rows go in by `set`, which builds the row documents; a row
 		with a name is written back under that name, one without is inserted."""

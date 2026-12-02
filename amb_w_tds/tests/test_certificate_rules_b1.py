@@ -243,6 +243,8 @@ def site(
 				kw,
 			)
 			rows = stored_filler_rows.get((filters["parenttype"], filters["parent"]), ())
+			if kw["fields"] == ["*"]:
+				return [frappe._dict(r) for r in rows]
 			return [frappe._dict({f: r.get(f) for f in kw["fields"]}) for r in rows]
 		asked.append((doctype, filters))
 		if doctype == "Batch AMB":

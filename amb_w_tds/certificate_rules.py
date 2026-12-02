@@ -428,7 +428,9 @@ def keep_stored_fillers(doc):
 	any rule reads them, by the rows the certificate starts this save from, read from the database:
 
 	- a stored certificate: its stored rows, as the framework loaded them before the save (`get_doc_before_save`),
-	  each under its own name, in their order, with every value they have;
+	  each under its own name, in their order, with every value they have; when the framework loaded no stored
+	  document (the event is run outside a save), the stored rows and the stored text are read here, so that a
+	  stored certificate never ends with fewer rows than it has;
 	- a new amendment: its original's rows (`fillers_of_original`);
 	- any other new certificate (a Duplicate, an insert that carries rows): none.
 
@@ -444,14 +446,22 @@ def keep_stored_fillers(doc):
 
 	Returns the rows it put, as a new list of plain values."""
 	before = _before(doc)
+	text = before.get(FILLERS_FIELD) if before else None
 	if before:
 		rows = [_row_values(row) for row in filler_rows(before)]
+	elif not doc.is_new():
+		place = {"parent": doc.name, "parenttype": doc.doctype, "parentfield": FILLERS_TABLE}
+		rows = [
+			dict(row)
+			for row in frappe.get_all(FILLER_ROW_DOCTYPE, filters=place, fields=["*"], order_by="idx asc")
+		]
+		text = frappe.db.get_value(doc.doctype, doc.name, FILLERS_FIELD)
 	elif doc.get("amended_from"):
 		rows = fillers_of_original(doc)
 	else:
 		rows = []
 	_put_filler_rows(doc, rows)
-	setattr(doc, FILLERS_FIELD, before.get(FILLERS_FIELD) if before else None)
+	setattr(doc, FILLERS_FIELD, text)
 	return rows
 
 
