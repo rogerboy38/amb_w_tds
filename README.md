@@ -187,6 +187,15 @@ Export with `bench export-fixtures --app amb_w_tds`. The fixture list in `hooks.
 covers Custom Fields, Property Setters, Client and Server Scripts, Workflows, Roles,
 Print Formats, Reports, Workspaces and more, filtered by the DocTypes this app owns.
 
+The two certificate workflows, of COA AMB and of COA AMB2, belong to this app: they are
+shipped in `amb_w_tds/fixtures/workflow.json` and imported again at every `bench migrate`.
+A change made to either of them on a site (a state, a transition, a role, a condition) is
+lost at the next migrate, without a warning. A change to a certificate workflow therefore
+goes through a ruling and a new version of this app, never through the Workflow form of a
+site. The server rules of the certificates read the roles of the transitions from the
+active workflow, so a site's edit would also change who may do what until the migrate
+takes it back.
+
 ---
 
 ## Project structure
