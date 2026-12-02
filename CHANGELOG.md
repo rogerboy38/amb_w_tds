@@ -1,5 +1,33 @@
 # Changelog
 
+## 13.12.35 — 2026-12
+
+**`bench --site <site> migrate`:** it imports the fixtures (the COA AMB workflow record, four Custom Fields on Item) and runs one patch (`amb_w_tds.patches.t427_fillers_one_per_line`; its count query is in the patch's text, and with a count of 0 it writes nothing). No DocType change. A backend restart (web + workers) and `clear-cache` (new doc events in `hooks.py`, new Spanish translations); no form script changed. TASKS-427, items B.1 to B.7; each is one commit or two. On a site that keeps custom permission rows for COA AMB, the roles that share need Read, Write and Submit there, given by hand in Role Permission Manager: the app ships no custom row.
+
+### Item B.1: who shares (decisions 467, 478)
+The share of a customer certificate (Approved, then "Submit for Sales Approval") no longer asks who drew the signature; that check stays on Quality's final approval. The server refuses the share to every user who filled the certificate (its last filler, or anyone on "Filled By (all)"), on every path that submits and for every role, the built-in Administrator included; the refusal names the share. Tests: `tests/test_who_shares_427.py`.
+
+### Item B.2: both workflows shipped (decisions 481, 478)
+`fixtures/workflow.json` carries the workflows of COA AMB and COA AMB2 as ruled. One row differed: the share now belongs to Sales Manager, Marketing Manager and Quality Manager (it was Quality User). A migrate replaces the site's workflow record of the same name whole, so a site's own edit of it does not survive the next migrate. Tests: `tests/test_workflow_fixtures_427.py`.
+
+### Item B.3: Quality Manager on every cancel path (decision 463)
+The cancel of a shared customer certificate needs the role Quality Manager whether or not it comes through the workflow: the workflow's Cancel, the reason call with or without an action, a plain cancel over the API, a bulk cancel, server code. Only the built-in Administrator (the user, not the role, and not System Manager) is exempt; the reason stays mandatory for everybody. Tests: `tests/test_cancel_role_427.py`.
+
+### Item B.4: no result row without a parameter (decision 468)
+A save of either certificate with a result row that has no parameter is refused with one sentence that names the rows by number; a row saved by itself is refused too. Title rows, the share and the Reject of an Approved certificate are not judged. Tests: `tests/test_result_rows_427.py`.
+
+### Item B.5: the Item's last-certificate fields (decision 469)
+Item gets a collapsed section with three read-only fields: the date, the result and the name of the customer certificate approved last for it. The final approval writes them; a Reject or a cancel puts back the newest other approved certificate of that Item, or empties them. The write saves no Item: no Version row, the Item's timestamp does not move, and no Error Log at a cancel. Tests: `tests/test_item_last_certificate_427.py`.
+
+### Item B.6: Raven posts (decision 470)
+The share post shows the certificate, the product's code and name, the lot record and the result. A short post follows each lot release and each withdrawal by a certificate: the lot, its new status, the certificate and who acted as a role, never a name. The bot and the channels come from the site's configuration keys (`coa_raven_bot`, `coa_quality_raven_channel`, `coa_share_raven_channel`) or from the site's own Raven notification of COA AMB; none is typed into code. While that notification is enabled the app sends no share post of its own. A post is queued after the commit and never blocks a release; a site without Raven sends nothing. Tests: `tests/test_certificate_posts_427.py`.
+
+### Item B.7: two small fixes (decision 471)
+"Filled By (all)" is stored one user id per line at every write; the patch splits stored values that hold two ids on one line, against the site's users and never by guessing, and names the certificates it leaves. A save that skips validation no longer writes the version line "TDS Sequence number from 1 to 1". Tests: `tests/test_fillers_one_per_line_427.py`, `tests/test_no_version_row_without_change_427.py`.
+
+### Fixes after the review of TASKS-427
+A save of an Item never changes its three last-certificate fields (a new `before_validate` doc event of Item puts the stored values back, so a form opened before an approval or a cancel cannot save the old ones); the final approval reads the filler list as the share does (another case, a "|" or two ids run together no longer let a filler approve); the `on_trash` event of item B.5 is removed, since an Approved certificate cannot be deleted; the patch's summary says which values its count does not see; one description corrected.
+
 ## 13.12.34 — 2026-12
 
 **One DocType permission row changed (COA AMB): `bench --site <site> migrate`.** No patch, no fixture record, no schema change. A backend restart (web + workers), `clear-cache`, and the assets (the two certificate form scripts and the Spanish translations changed). TASKS-426, items A, F and H.1; each is one commit. Item A (the public page) and item H.1 need no migrate and can be installed without the others.

@@ -233,6 +233,7 @@ Phase F line.
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| 13.12.35 | 2026-12 | TASKS-427 items B.1 to B.7: the share is refused to the certificate's fillers and asks no signer; the share row of the COA AMB workflow goes to Sales Manager, Marketing Manager and Quality Manager; Quality Manager on every cancel path; no result row without a parameter; three last-certificate fields on Item; Raven posts at the share, each lot release and each withdrawal; the filler list one id per line. Needs `bench migrate` (fixtures and one patch) |
 | 13.12.34 | 2026-12 | TASKS-426 items A, F, H.1: the public QR page says nothing about the approver; Quality Manager holds Cancel on COA AMB and a missing right is named before a reason is asked; the approval confirmation shows the product's name from the Item. Needs `bench migrate` (one permission row) |
 | 13.12.33 | 2026-11 | Fixes after the review of TASKS-425: an Approved certificate (and one in the approval chain) is not discarded; every grade row of the specification must be on the certificate; the withdrawal dialog keeps the typed reason at a refusal and a fault of the lot preview no longer stops the action; the guest page escapes what it prints; no migrate. |
 | 13.12.32 | 2026-11 | The grade mark of a certificate row is checked by the server at Review and at the final approval against the specification (TASKS-425, decision 448); no migrate. |
