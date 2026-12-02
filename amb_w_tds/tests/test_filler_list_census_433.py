@@ -69,6 +69,8 @@ class TestWhoNamesTheListOfFillers(unittest.TestCase):
 				"certificate_rules.py",
 				"hooks.py",
 				"patches/t433_fillers_to_rows.py",
+				# review of TASKS-433, finding 13: the Spanish of the row's two plain labels, for that DocType only
+				"translations/es.csv",
 			],
 		)
 
