@@ -28,6 +28,8 @@ SM = ("System Manager",)
 NO_ROLE = "the workflow gives the action Cancel to the role Quality Manager, and your user does not hold it"
 NO_CANCEL = "your user does not hold the Cancel permission on COA AMB, which this action needs"
 NO_WRITE = "your user does not hold the Write permission on"
+# TASKS-427 item B.3 (decision 463)
+NO_QUALITY_MANAGER = "needs the role Quality Manager, and your user does not hold it"
 
 
 def doctype_permissions(folder):
@@ -118,13 +120,17 @@ class TestTheRightThatIsMissing(unittest.TestCase):
 			sentence = api.not_allowed(e.doc, "Cancel")
 			self.assertIn(NO_ROLE, sentence)
 			self.assertNotIn("permission on", sentence)  # one right is named: the first the framework asks
-			# a plain cancel asks no workflow role: the permission alone decides, as in the framework
-			self.assertIsNone(api.not_allowed(e.doc, None))
+			# a plain cancel asks no workflow role; since TASKS-427 item B.3 (decision 463) it asks for the role
+			# Quality Manager all the same (it used to pass: the permission alone decided)
+			self.assertIn(NO_QUALITY_MANAGER, api.not_allowed(e.doc, None))
 
 	def test_neither_right(self):
 		with Endpoint(shared({"read"}), roles=("Quality Inspector",)) as e:
 			self.assertIn(NO_ROLE, api.not_allowed(e.doc, "Cancel"))
-			# a plain cancel asks no role; of the two permissions the first the framework asks is named
+			# a plain cancel asks no workflow role; TASKS-427 item B.3: the role Quality Manager is asked before the
+			# permissions (it was the Write permission that was named here)
+			self.assertIn(NO_QUALITY_MANAGER, api.not_allowed(e.doc, None))
+			e.roles = ["Quality Manager"]
 			self.assertIn(f"{NO_WRITE} COA AMB", api.not_allowed(e.doc, None))
 
 	def test_a_cancel_needs_write_and_then_cancel_and_the_first_one_missing_is_named(self):
@@ -486,6 +492,7 @@ class TestSpanishByTranslation(unittest.TestCase):
 			seen = []
 			with mock.patch.object(api, "_", lambda s: seen.append(s) or s):
 				api.not_allowed(e.doc, "Cancel")
+				e.roles = list(QM)  # TASKS-427 item B.3: with the role, a plain cancel names the permission
 				api.not_allowed(e.doc, None)
 		sentences = [s for s in seen if "{0}" in s]
 		self.assertEqual(len(sentences), 2)

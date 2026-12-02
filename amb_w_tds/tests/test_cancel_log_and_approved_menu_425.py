@@ -16,6 +16,7 @@ from unittest import mock
 
 import frappe
 
+from amb_w_tds import cancel_role
 from amb_w_tds import certificate_rules as rules
 from amb_w_tds.amb_w_tds.doctype.coa_amb import coa_amb as amb
 from amb_w_tds.amb_w_tds.doctype.coa_amb2 import coa_amb2 as amb2
@@ -29,6 +30,12 @@ def _throw(msg, *a, **k):
 
 
 class TestTheCancelWritesNoErrorLog(unittest.TestCase):
+	def setUp(self):
+		# TASKS-427 item B.3 (decision 463): who may cancel is not what this class tests (`test_cancel_role_427`)
+		allowed = mock.patch.object(cancel_role, "missing", lambda doc: None)
+		allowed.start()
+		self.addCleanup(allowed.stop)
+
 	def cancel(self):
 		"""`on_cancel` of a COA AMB with the real `revert_product_quality_status` in place, on a site whose Item
 		has none of the three fields (the write raises, as the database does for an unknown column)."""

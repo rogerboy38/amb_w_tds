@@ -17,6 +17,7 @@ import frappe.permissions
 from frappe import _
 from frappe.utils import cint, escape_html
 
+from amb_w_tds import cancel_role
 from amb_w_tds import certificate_rules as rules
 
 WITHDRAWAL = "withdrawal"
@@ -117,9 +118,10 @@ def not_allowed(doc, action=None):
 	dialog is opened (`for_action`) and again by `withdraw`, so that nobody types a reason for an action that is then
 	refused with a bare permission error.
 
-	The rights the framework then asks, in its order, and the FIRST one missing is named: the workflow's (the user
-	holds a role of a transition of that name from the stored state; none without `action`, a plain cancel), then
-	the permissions of the certificate type: Write when the action saves the certificate (the Reject); Write and then
+	The rights that are then asked, in this order, and the FIRST one missing is named: the workflow's (the user
+	holds a role of a transition of that name from the stored state; none without `action`, a plain cancel), then,
+	for an action that cancels, the role Quality Manager (TASKS-427 item B.3, decision 463: `cancel_role.missing`),
+	then the permissions of the certificate type: Write when the action saves the certificate (the Reject); Write and then
 	Cancel when it cancels it (the framework's cancel is a save: `Document.save` asks Write, then
 	`check_docstatus_transition` asks Cancel). It gives no right and takes none: the framework's own checks run as
 	before (a transition's condition and the self-approval rule included, which are not judged here; the two
@@ -141,6 +143,14 @@ def not_allowed(doc, action=None):
 				"{0} {1}: the workflow gives the action {2} to the role {3}, and your user does not hold it. Nothing was changed."
 			).format(_(doc.doctype), doc.name, _(action), ", ".join(_(role) for role in allowed))
 		cancels = any(docstatus == 2 for _state, docstatus in next_states(doc, action))
+	if cancels:
+		# TASKS-427 item B.3 (decision 463): the cancel of a shared customer certificate needs the role Quality Manager
+		# whether or not it comes through the workflow (a plain cancel names no action, so no workflow role was asked
+		# above; and a site's workflow may give its Cancel to another role). Only the built-in Administrator is
+		# exempt. The controller asks again at the cancel itself (`cancel_role.refuse_unless_quality_manager`).
+		no_role = cancel_role.missing(doc)
+		if no_role:
+			return no_role
 	for needs in ("write", "cancel") if cancels else ("write",):
 		if not holds(doc, needs):
 			return _(
@@ -307,7 +317,8 @@ def withdraw(doctype, name, action=None, reason=None):
 	"""Take the release away, with its reason: run the workflow action `action` (the Reject of an Approved
 	certificate, the Cancel of a shared COA AMB) through the framework's own `apply_workflow`, which checks the
 	user's role and the transition as for any workflow action; without `action`, cancel a submitted COA AMB (the
-	framework asks Write and Cancel). The reason is given to the rules for this one call
+	framework asks Write and Cancel). Either cancel needs the role Quality Manager (TASKS-427 item B.3, decision 463;
+	only the built-in Administrator is exempt), asked here first and again at the cancel itself. The reason is given to the rules for this one call
 	(`certificate_rules.withdrawal_reason_given`); they keep it on the certificate and pass it to the lot app.
 
 	Refused here: a user without the workflow's role or without the permission the action needs (`not_allowed`: the

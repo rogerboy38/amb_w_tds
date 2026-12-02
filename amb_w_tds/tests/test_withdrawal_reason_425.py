@@ -27,6 +27,7 @@ from unittest import mock
 
 import frappe
 
+from amb_w_tds import cancel_role
 from amb_w_tds import certificate_rules as rules
 from amb_w_tds.amb_w_tds.doctype.coa_amb import coa_amb as amb
 from amb_w_tds.amb_w_tds.doctype.coa_amb2 import coa_amb2 as amb2
@@ -400,8 +401,11 @@ class Endpoint:
 	# TASKS-426 item F: the roles of the user who asks (the roles the two workflow fixtures give their actions to)
 	ROLES = ("Quality User", "Quality Manager")
 
-	def __init__(self, doc, preview=PREVIEW, lot_app=True, standing=(), roles=ROLES):
+	def __init__(self, doc, preview=PREVIEW, lot_app=True, standing=(), roles=ROLES, user="quality.g"):
 		self.doc, self.asked, self.applied, self.roles = doc, [], [], list(roles)
+		# TASKS-427 item B.3 (decision 463): the session user (the built-in Administrator is the one exemption of
+		# `amb_w_tds.cancel_role`, by user id)
+		self.user = user
 		# TASKS-426 item H.1: the Items of the site, code -> name (none, unless a test stores one)
 		self.items = {}
 		self.preview, self.lot_app, self.standing = preview, lot_app, list(standing)
@@ -438,6 +442,7 @@ class Endpoint:
 			ValidationError=frappe.ValidationError,
 			PermissionError=frappe.PermissionError,
 			get_roles=lambda *a: list(self.roles),
+			session=types.SimpleNamespace(user=self.user),
 			# site run of TASKS-426 (item F.3): the framework's own permission function, and the message log
 			permissions=types.SimpleNamespace(has_permission=framework_has_permission),
 			message_log=self.doc.messages,
@@ -449,6 +454,8 @@ class Endpoint:
 		self.patches = [
 			mock.patch.object(api, "frappe", self.fake),
 			mock.patch.object(api, "_", lambda s: s),
+			mock.patch.object(cancel_role, "frappe", self.fake),
+			mock.patch.object(cancel_role, "_", lambda s: s),
 			mock.patch.object(rules, "_find_spc", self.find),
 			mock.patch.object(rules, "standing_certificates", lambda lot, dt, name: list(self.standing)),
 			mock.patch("frappe.model.workflow.apply_workflow", self.apply_workflow),

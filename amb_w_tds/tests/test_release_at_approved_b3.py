@@ -13,6 +13,7 @@ from unittest import mock
 
 import frappe
 
+from amb_w_tds import cancel_role
 from amb_w_tds import certificate_rules as rules
 from amb_w_tds.amb_w_tds.api import batch_picker
 from amb_w_tds.amb_w_tds.doctype.coa_amb import coa_amb as amb
@@ -113,6 +114,7 @@ def site(
 	spc=None,
 	batches=("B-1",),
 	given_reason=True,
+	roles=("Quality Manager",),
 ):
 	"""The session, the other certificates of the lot, and amb_w_spc's two functions as `frappe.get_attr` finds them.
 	The lot has one stock Batch (TASKS-390, decision 335: without one an approval is refused); none is rejected."""
@@ -157,9 +159,15 @@ def site(
 		asked=asked,
 		approved=spc.get(APPROVED_PATH),
 		withdrawn=spc.get(WITHDRAWN_PATH),
+		# TASKS-427 item B.3 (decision 463): the roles of the session user; the cancel of a shared customer
+		# certificate asks for Quality Manager (`amb_w_tds.cancel_role`), which the user of these tests holds
+		get_roles=lambda *a: list(roles),
+		PermissionError=frappe.PermissionError,
 	)
 	with ExitStack() as stack:
 		stack.enter_context(mock.patch.object(rules, "frappe", fake))
+		stack.enter_context(mock.patch.object(cancel_role, "frappe", fake))
+		stack.enter_context(mock.patch.object(cancel_role, "_", lambda s: s))
 		if given_reason:
 			# TASKS-425 item D: these tests pin other things than the reason; `test_withdrawal_reason_425` asks
 			# for the site without it

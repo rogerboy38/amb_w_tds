@@ -8,7 +8,7 @@ from frappe.utils import nowdate, flt, cstr
 import json
 import re
 
-from amb_w_tds import certificate_rules
+from amb_w_tds import cancel_role, certificate_rules
 from amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2 import ApprovedLock
 
 _LEAD_NUM = re.compile(r'[-+]?\d*\.?\d+')
@@ -141,11 +141,18 @@ class COAAMB(ApprovedLock, Document):
         """TASKS-425 item D (decision 446): the cancel of a COA AMB takes its release away from the lot, so it needs
         a reason; refused here, before anything is written, on every path that cancels (the workflow's Cancel, the
         form, `frappe.client.cancel`). `on_cancel` judges again (`withdraw_on_cancel`): the framework skips
-        `before_cancel` when the caller skips validation."""
+        `before_cancel` when the caller skips validation.
+
+        TASKS-427 item B.3 (decision 463): first, the cancel of a shared customer certificate needs the role Quality
+        Manager on every path (`cancel_role`; only the built-in Administrator is exempt)."""
+        cancel_role.refuse_unless_quality_manager(self)
         certificate_rules.refuse_withdrawal_without_reason(self, self.get("batch_reference"))
 
     def on_cancel(self):
         """On cancel actions"""
+        # TASKS-427 item B.3 (decision 463): judged again here, as the reason is: the framework skips `before_cancel`
+        # when the caller skips validation, so this is the check that every cancel passes.
+        cancel_role.refuse_unless_quality_manager(self)
         # TASKS-384 B3: no "COA Cancelled" is written to the lot any more (it is not a lot status); the release is
         # taken back through amb_w_spc, and the lot shows what another standing certificate says, else Pending.
         certificate_rules.withdraw_on_cancel(self)
