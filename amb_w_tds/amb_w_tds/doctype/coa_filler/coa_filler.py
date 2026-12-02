@@ -7,8 +7,13 @@ only: by the certificate's own save (`amb_w_tds.certificate_rules.set_filled_by`
 saved by itself (`_note_filler_on_stored`), and once by the patch `t433_fillers_to_rows`. Each of them writes the
 row to the database directly or inside the certificate's save, where the framework runs none of a row's events.
 
-So every event of a row that DOES run is somebody writing a row by itself (an insert, a save, a delete or a rename
-of the row over the API), and each is refused here: who counts as a filler is never changed that way."""
+So every event of a row that DOES run is somebody writing a row by itself (an insert, a save, a submit, a save of
+a submitted row, a cancel, a Discard, a delete or a rename of the row over the API), and each is refused here, in
+ANY state of the row and of its certificate: who counts as a filler is never changed that way.
+
+Review of TASKS-433, finding 2: the first four events below did not cover a row that is already submitted (the
+framework runs `before_validate` for a save and a submit only): such a row could be moved to another certificate
+with a save that carries docstatus 1, rewritten with one that carries docstatus 2, and a draft row discarded."""
 
 import frappe
 from frappe import _
@@ -40,3 +45,11 @@ class COAFiller(Document):
 	before_validate = refuse_written_alone
 	on_trash = refuse_written_alone
 	before_rename = refuse_written_alone
+	# a submit, a save of a submitted row (the second event also runs when validation is skipped), a cancel (the
+	# same pair), a Discard
+	before_submit = refuse_written_alone
+	before_update_after_submit = refuse_written_alone
+	on_update_after_submit = refuse_written_alone
+	before_cancel = refuse_written_alone
+	on_cancel = refuse_written_alone
+	before_discard = refuse_written_alone

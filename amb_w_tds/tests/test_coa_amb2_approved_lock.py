@@ -204,12 +204,15 @@ class TestRowsOfApproved(unittest.TestCase):
 		# Review of TASKS-433, finding 1: one function stands before the lock at both events (the user who may only
 		# share; `test_row_alone_sales_only_433` pins it and the other events it is registered at); the lock and what
 		# follows it are as before
-		first = "amb_w_tds.certificate_rows.refuse_restricted"
+		# and, findings 1 (last point) and 2, a second one (a row of a shared or cancelled certificate, for
+		# everyone; `test_row_alone_once_settled_433`), which never judges a draft row of an Approved, not shared
+		# certificate: that row still reaches the lock
+		first = ["amb_w_tds.certificate_rows.refuse_restricted", "amb_w_tds.certificate_rows.refuse_once_settled"]
 		results = hooks.doc_events["COA Quality Test Parameter"]
-		self.assertEqual(results["before_validate"], [first, path, parameter, filler])
-		self.assertEqual(results["on_trash"], [first, path, filler])
+		self.assertEqual(results["before_validate"], [*first, path, parameter, filler])
+		self.assertEqual(results["on_trash"], [*first, path, filler])
 		spc = hooks.doc_events["SPC Batch Parameter"]
-		self.assertEqual((spc["before_validate"], spc["on_trash"]), ([first, path], [first, path]))
+		self.assertEqual((spc["before_validate"], spc["on_trash"]), ([*first, path], [*first, path]))
 		for events in (results, spc):
 			for event, paths in events.items():
 				if event not in ("before_validate", "on_trash"):

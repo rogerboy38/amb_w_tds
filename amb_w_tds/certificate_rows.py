@@ -31,17 +31,47 @@ permission refusal, at every event the framework runs for a document saved by it
   validation is skipped);
 - `before_cancel`, `on_cancel` (the same pair for a cancel);
 - `on_trash` (a delete), `before_discard` (a Discard), `before_rename` (a rename).
+
+THE SECOND RULE (findings 1, last point, and 2), for EVERYONE and for the rows of both certificates: A ROW IS NEVER
+WRITTEN BY ITSELF ONCE IT IS SHARED OR CANCELLED (`refuse_once_settled`). The framework's check of a save of a
+submitted document compares neither `parent`, `parenttype`, `parentfield` nor `idx`, so a submitted row saved by
+itself could be moved to another certificate or re-ordered; its cancel runs no validation at all and writes every
+column sent; a Discard sets a draft row's docstatus by a column write. Refused:
+
+- whatever the row's state, the events that only a submitted or cancelled row, or a row becoming one, runs:
+  `before_submit`, `before_update_after_submit`, `on_update_after_submit`, `before_cancel`, `on_cancel`,
+  `before_discard`;
+- at `before_insert`, `before_validate`, `on_trash` and `before_rename`: a row that carries docstatus 1 or 2 (sent
+  or stored), and a row whose certificate, sent or stored, is submitted or cancelled. `before_validate` also runs
+  when validation is skipped, and is where a submit of a row is stopped first.
+
+A draft row of a draft certificate is not judged by this rule (the Approved lock and the filler rules judge it,
+after this one). A `COA Filler` row is refused all of these events in ANY state by its own controller.
 """
 
 import frappe
 from frappe import _
-from frappe.utils import escape_html
+from frappe.utils import cint, escape_html
 
 from amb_w_tds import certificate_rules as rules
 from amb_w_tds import sales_only_shares
 
 # The two certificate types whose rows are judged here.
 CERTIFICATES = tuple(rules.STATE_FIELD)
+# docstatus 1 (submitted: a shared certificate) and 2 (cancelled)
+SETTLED = (1, 2)
+# The events the framework runs only for a row that is submitted or cancelled, or becomes so in this call.
+SETTLING_EVENTS = (
+	"before_submit",
+	"before_update_after_submit",
+	"on_update_after_submit",
+	"before_cancel",
+	"on_cancel",
+	"before_discard",
+)
+SETTLED_SENTENCE = (
+	"A row of a shared or cancelled certificate cannot be changed by itself; nothing was changed."
+)
 
 
 def stored_row(doc):
@@ -79,3 +109,29 @@ def refuse_restricted(doc, method=None, *args, **kwargs):
 				frappe.PermissionError,
 				title=_("Not permitted"),
 			)
+
+
+def is_settled(doc, method=None):
+	"""True when `doc` is a row of a certificate that may not be written by itself under the second rule of this
+	module: `method` is one of `SETTLING_EVENTS`, or the row (sent or stored) carries docstatus 1 or 2, or one of
+	its certificates (sent or stored) is submitted or cancelled in the database."""
+	stored = stored_row(doc)
+	certificates = owners(doc, stored)
+	if not certificates:
+		return False
+	if method in SETTLING_EVENTS:
+		return True
+	if cint(doc.get("docstatus")) in SETTLED or (stored and cint(stored.get("docstatus")) in SETTLED):
+		return True
+	return any(
+		cint(frappe.db.get_value(parenttype, parent, "docstatus")) in SETTLED
+		for parenttype, parent in certificates
+		if parent
+	)
+
+
+def refuse_once_settled(doc, method=None, *args, **kwargs):
+	"""doc_events hook on every row DocType of the certificates, after `refuse_restricted`: nobody writes a row of
+	a shared or cancelled certificate by itself (see the module's text). No role, user or flag is read."""
+	if is_settled(doc, method):
+		frappe.throw(_(SETTLED_SENTENCE), title=_("Not permitted"))

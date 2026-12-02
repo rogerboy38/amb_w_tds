@@ -452,9 +452,13 @@ class TestCustomersListIsFilling(unittest.TestCase):
 		path = "amb_w_tds.certificate_rules.note_customer_row"
 		# Review of TASKS-433, finding 1: the user who may only share is refused first, at these and at the other
 		# events of a row written by itself (`test_row_alone_sales_only_433`); this hook is at its two events only
-		first = "amb_w_tds.certificate_rows.refuse_restricted"
+		# and, findings 1 (last point) and 2, a row of a shared or cancelled certificate is written by nobody
+		first = [
+			"amb_w_tds.certificate_rows.refuse_restricted",
+			"amb_w_tds.certificate_rows.refuse_once_settled",
+		]
 		events = hooks.doc_events["Customer Item"]
-		self.assertEqual((events["before_validate"], events["on_trash"]), ([first, path], [first, path]))
+		self.assertEqual((events["before_validate"], events["on_trash"]), ([*first, path], [*first, path]))
 		self.assertEqual([e for e, paths in events.items() if path in paths], ["before_validate", "on_trash"])
 
 
