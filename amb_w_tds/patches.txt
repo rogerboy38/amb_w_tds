@@ -83,3 +83,8 @@ amb_w_tds.patches.clear_stale_role_home_page
 
 # 13.11.2: future BOM amendments use Amend Counter (BOM-x-006-1), only the BOM override row; renames nothing.
 amb_w_tds.patches.v13_11_2_bom_amend_counter
+
+# TASKS-427 item B.7.1 (decision 471): "Filled By (all)" of both certificates is one user id per line; values
+# stored with two ids on one line are split against the site's users (never guessed; what cannot be split is left
+# and named). Its count query is in the patch's text; with a count of 0 it writes nothing.
+amb_w_tds.patches.t427_fillers_one_per_line

@@ -336,8 +336,15 @@ def filling_changes(doc):
 
 
 def fillers_of(value):
-	"""The users of a stored `fillers_since_draft` value, in their order, each once (empty lines dropped)."""
-	return list(dict.fromkeys(u.strip() for u in cstr(value).splitlines() if u.strip()))
+	"""The users of a stored `fillers_since_draft` value, in their order, each once (empty lines dropped).
+
+	TASKS-427 item B.7.1 (decision 471): the list is stored one user id per line, at every write (`with_filler`,
+	`set_filled_by`, `_note_filler_on_stored`: each writes what this function reads, joined by line breaks). A
+	stored value that separates two ids by a space, a tab, a comma or a semicolon instead of a line break is read
+	as the two ids it holds (a user id contains none of those), so the next write stores them one per line, and
+	neither of the two may approve. Two ids with NOTHING between them cannot be told apart here; the patch
+	`amb_w_tds.patches.t427_fillers_one_per_line` splits those that are stored, against the site's users."""
+	return list(dict.fromkeys(cstr(value).replace(",", "\n").replace(";", "\n").split()))
 
 
 def with_filler(value, user):
