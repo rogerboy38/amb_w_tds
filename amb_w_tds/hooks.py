@@ -192,6 +192,12 @@ doc_events = {
             # P1.4 QR Phase-1: mint token + attach shared PDF (signature-guarded, never breaks submit)
             "amb_w_tds.coa_qr.on_coa_submit",
         ],
+        # TASKS-427 item B.5 (decision 469): the Item's three last-certificate fields. After the controller's own
+        # method (the lot is written first), in the same transaction: the final approval writes them; a Reject, a
+        # cancel or the deletion of an Approved certificate restores the newest other approved one, or empties them.
+        "on_update": ["amb_w_tds.item_last_certificate.on_update"],
+        "on_cancel": ["amb_w_tds.item_last_certificate.on_cancel"],
+        "on_trash": ["amb_w_tds.item_last_certificate.on_trash"],
     },
     # TASKS-427: the internal certificate's own events (it had none here; its rules are in its controller).
     "COA AMB2": {
