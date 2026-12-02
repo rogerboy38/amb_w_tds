@@ -278,13 +278,17 @@ def text_of(facts, lang=None):
 			product = t("Product: {0} ({1})").format(v(facts.get("product")), v(facts.get("product_name")))
 		else:
 			product = t("Product: {0}").format(v(facts.get("product")) if facts.get("product") else none)
-		return "<br>".join(
-			[
+		# One paragraph per line, not line breaks: Raven removes every empty tag at the end of a message
+		# until it meets a tag with content, and a text whose only tags are line breaks loses all of them
+		# (seen on a site with Raven 2.8.11: the four parts arrived as one run-on line).
+		return "".join(
+			f"<p>{line}</p>"
+			for line in (
 				t("Certificate shared: {0}").format(certificate),
 				product,
 				t("Lot record: {0}").format(lot),
 				t("Result: {0}").format(result),
-			]
+			)
 		)
 	if facts.get("kind") == RELEASED:
 		return t(

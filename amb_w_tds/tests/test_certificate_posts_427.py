@@ -224,9 +224,7 @@ def site_notification(enabled=1, channels=("raven-quality",), **kw):
 	return record
 
 
-SHARE_TEXT = (
-	"Certificate shared: COA AMB CERT-1<br>Product: P-0307 (Powder 200X)<br>Lot record: LOT-1<br>Result: Pass"
-)
+SHARE_TEXT = "<p>Certificate shared: COA AMB CERT-1</p><p>Product: P-0307 (Powder 200X)</p><p>Lot record: LOT-1</p><p>Result: Pass</p>"
 RELEASE_TEXT = "Lot record LOT-1: quality status Passed, by the approval of {0} CERT-1 (result Pass). Approved by the role Quality Manager."
 WITHDRAWAL_TEXT = "Lot record LOT-1: quality status Pending, after the release by {0} CERT-1 was withdrawn. Withdrawn by the role Quality Manager."
 
@@ -243,9 +241,9 @@ class TestTheTexts(unittest.TestCase):
 		share = certificate(
 			state="Certificate Shared", before="Approved", docstatus=1, item_name="Copied name"
 		)
-		self.assertIn("Product: P-0307 (Copied name)<br>", site.posted("on_submit", share)[0][2])
+		self.assertIn("<p>Product: P-0307 (Copied name)</p>", site.posted("on_submit", share)[0][2])
 		share = certificate(state="Certificate Shared", before="Approved", docstatus=1)
-		self.assertIn("<br>Product: P-0307<br>", site.posted("on_submit", share)[1][2])
+		self.assertIn("<p>Product: P-0307</p>", site.posted("on_submit", share)[1][2])
 
 	def test_a_share_without_a_lot_or_a_product_says_none(self):
 		site = Site(conf=CONFIGURED)
@@ -258,7 +256,7 @@ class TestTheTexts(unittest.TestCase):
 		)
 		self.assertEqual(
 			site.posted("on_submit", share)[0][2],
-			"Certificate shared: COA AMB CERT-1<br>Product: none<br>Lot record: none<br>Result: Pass",
+			"<p>Certificate shared: COA AMB CERT-1</p><p>Product: none</p><p>Lot record: none</p><p>Result: Pass</p>",
 		)
 
 	def test_a_lot_release_says_lot_new_status_certificate_and_the_role(self):
@@ -304,9 +302,9 @@ class TestTheTexts(unittest.TestCase):
 		site.item_names["P-0307"] = "<b>Powder</b> & more"
 		share = certificate(state="Certificate Shared", before="Approved", docstatus=1, name="CERT-<1>")
 		text = site.posted("on_submit", share)[0][2]
-		self.assertIn("COA AMB CERT-&lt;1&gt;<br>", text)
+		self.assertIn("COA AMB CERT-&lt;1&gt;</p>", text)
 		self.assertIn("(&lt;b&gt;Powder&lt;/b&gt; &amp; more)", text)
-		self.assertEqual(text.count("<"), 3)  # the three line breaks of the post itself
+		self.assertEqual(text.count("<"), 8)  # the four paragraphs of the post itself, opened and closed
 
 	def test_the_message_is_linked_to_the_certificate(self):
 		site = Site(conf=CONFIGURED)
@@ -339,7 +337,7 @@ class TestTheTexts(unittest.TestCase):
 			)
 		self.assertEqual(
 			share,
-			"Certificado compartido: COA AMB CERT-1<br>Producto: P-0307 (Polvo)<br>Registro de lote: LOT-1<br>Resultado: Pass",
+			"<p>Certificado compartido: COA AMB CERT-1</p><p>Producto: P-0307 (Polvo)</p><p>Registro de lote: LOT-1</p><p>Resultado: Pass</p>",
 		)
 		self.assertEqual(
 			release,
@@ -358,6 +356,47 @@ class TestTheTexts(unittest.TestCase):
 		with mock.patch.object(posts, "text_of", mock.Mock(return_value="text")) as text_of:
 			site.work()
 		self.assertEqual(text_of.call_args.args[1], "es")
+
+
+class TestTheShareTextKeepsItsFourLinesInRaven(unittest.TestCase):
+	"""Seen on a site with the real Raven: it removes every empty `br` or `p` at the end of a message until it
+	meets a tag with content. A text whose only tags are line breaks loses all of them and arrives as one
+	run-on line. The rule is applied here as Raven applies it (the tags walked from the end)."""
+
+	@staticmethod
+	def as_raven_stores_it(text):
+		from bs4 import BeautifulSoup
+
+		soup = BeautifulSoup(text, "html.parser")
+		tags = soup.find_all(True)
+		tags.reverse()
+		for tag in tags:
+			if tag.name in ["br", "p"] and not tag.contents:
+				tag.extract()
+			else:
+				break
+		return soup
+
+	def test_four_parts_four_paragraphs_after_the_cleaning(self):
+		stored = self.as_raven_stores_it(SHARE_TEXT)
+		self.assertEqual(
+			[p.get_text() for p in stored.find_all("p")],
+			[
+				"Certificate shared: COA AMB CERT-1",
+				"Product: P-0307 (Powder 200X)",
+				"Lot record: LOT-1",
+				"Result: Pass",
+			],
+		)
+		self.assertEqual(str(stored), SHARE_TEXT)
+
+	def test_the_rule_is_the_one_that_ate_line_breaks(self):
+		joined = "Certificate shared: X<br>Product: Y<br>Lot record: Z<br>Result: Pass"
+		self.assertNotIn("<br", str(self.as_raven_stores_it(joined)))
+
+	def test_no_part_is_joined_by_a_line_break(self):
+		self.assertNotIn("<br", SHARE_TEXT)
+		self.assertEqual(SHARE_TEXT.count("<p>"), 4)
 
 
 class TestByWhomIsARole(unittest.TestCase):
