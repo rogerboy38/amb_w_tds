@@ -45,6 +45,7 @@
   "approved_by",
   "filled_by",
   "fillers_since_draft",
+  "fillers",
   "tds_settings",
   "tds_naming_series",
   "tds_version",
@@ -188,11 +189,21 @@
    "read_only": 1
   },
   {
-   "description": "Every user who changed the results, the customers list, the lot, the product or the specification of this certificate, in its whole life (the list is never emptied; an amendment starts from its original's stored list and filler; a duplicate starts empty), one user per line. Written by the server; none of them may approve it.",
+   "description": "No longer written (TASKS-433, decision 498): the fillers are the rows of the table \"Filled By (all)\". Kept, hidden and read-only, as it was stored: the user ids, one per line, of the fillers recorded before the table existed. The rules still count an id that is in it.",
    "fieldname": "fillers_since_draft",
    "fieldtype": "Small Text",
+   "hidden": 1,
+   "label": "Filled By (all), old list",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "description": "Every user who changed the results, the customers list, the lot, the product or the specification of this certificate, in its whole life: one row per user, written at that user's first change (the list is never emptied; an amendment starts from its original's stored rows and filler; a duplicate starts empty). Written by the server; none of them may approve or share it, whatever role they hold.",
+   "fieldname": "fillers",
+   "fieldtype": "Table",
    "label": "Filled By (all)",
    "no_copy": 1,
+   "options": "COA Filler",
    "read_only": 1
   },
   {
@@ -438,7 +449,7 @@
  "max_attachments": 0,
  "menu_index": null,
  "migration_hash": null,
- "modified": "2026-11-29 18:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "module": "Amb W Tds",
  "name": "COA AMB2",
  "naming_rule": "By \"Naming Series\" field",

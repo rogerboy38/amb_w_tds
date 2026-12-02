@@ -1,0 +1,51 @@
+{
+ "actions": [],
+ "creation": "2026-12-02 12:00:00",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "role",
+  "filled_on"
+ ],
+ "fields": [
+  {
+   "description": "A user who changed what the certificate certifies. Written by the server.",
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "User",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "description": "The first role this user held, at the first fill, of those the certificate's workflow names. Kept as text: it records that moment and exempts no one.",
+   "fieldname": "role",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Role",
+   "read_only": 1
+  },
+  {
+   "description": "When this user first filled the certificate. Empty for a filler recorded before this table existed.",
+   "fieldname": "filled_on",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Filled On",
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-02 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Amb W Tds",
+ "name": "COA Filler",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

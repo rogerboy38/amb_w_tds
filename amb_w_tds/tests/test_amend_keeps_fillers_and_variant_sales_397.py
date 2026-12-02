@@ -437,9 +437,10 @@ class TestNoDuplicateOnTheCertificateForms(unittest.TestCase):
 	def test_the_filler_description_says_what_an_amendment_and_a_duplicate_start_with(self):
 		for folder in ("coa_amb", "coa_amb2"):
 			with self.subTest(folder=folder):
-				field = {d["fieldname"]: d for d in self.meta(folder)["fields"]}["fillers_since_draft"]
+				# TASKS-433 item C.8 (decision 498): the list is the table `fillers`; its description says it now
+				field = {d["fieldname"]: d for d in self.meta(folder)["fields"]}["fillers"]
 				text = field.get("description") or ""
-				self.assertIn("an amendment starts from its original's stored list and filler", text)
+				self.assertIn("an amendment starts from its original's stored rows and filler", text)
 				self.assertIn("a duplicate starts empty", text)
 				self.assertNotIn("an amendment starts its own", text)
 

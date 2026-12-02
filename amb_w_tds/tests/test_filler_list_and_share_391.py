@@ -159,16 +159,27 @@ class TestTheListIsNeverEmptied(unittest.TestCase):
 				self.assertIsNone(empty.fillers_since_draft)
 
 	def test_the_field_keeps_its_name_and_says_all_on_both_certificates(self):
+		"""TASKS-433 item C.8 (decision 498): the list is the table `fillers` now, and it is the table that carries
+		the label and says "all"; the old text field keeps its name, is still read-only and not copied, and is hidden."""
 		for folder in ("coa_amb", "coa_amb2"):
 			with open(
 				os.path.join(PKG, "amb_w_tds", "doctype", folder, folder + ".json"), encoding="utf-8"
 			) as f:
-				df = {d["fieldname"]: d for d in json.load(f)["fields"]}[rules.FILLERS_FIELD]
+				fields = {d["fieldname"]: d for d in json.load(f)["fields"]}
+			old = fields[rules.FILLERS_FIELD]
 			self.assertEqual(rules.FILLERS_FIELD, "fillers_since_draft")
-			self.assertEqual((df["label"], df.get("no_copy"), df.get("read_only")), ("Filled By (all)", 1, 1))
+			self.assertEqual((old.get("no_copy"), old.get("read_only"), old.get("hidden")), (1, 1, 1))
+			self.assertNotEqual(old["label"], "Filled By (all)")
+			df = fields["fillers"]
+			self.assertEqual(
+				(df["label"], df["fieldtype"], df["options"], df.get("no_copy"), df.get("read_only")),
+				("Filled By (all)", "Table", "COA Filler", 1, 1),
+			)
 			for said in ("results", "customers list", "lot", "product", "specification", "never emptied"):
 				self.assertIn(said, df["description"], (folder, said))
-			self.assertNotIn("Draft", df["label"] + df["description"], folder)
+			self.assertNotIn(
+				"Draft", df["label"] + df["description"] + old["label"] + old["description"], folder
+			)
 
 	def test_the_refusal_no_longer_says_since_draft(self):
 		src = inspect.getsource(rules.refuse_unless_approvable)

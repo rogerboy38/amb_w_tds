@@ -189,7 +189,14 @@ class TestRowsOfApproved(unittest.TestCase):
 		path = "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_row_of_approved"
 		meta = __import__("json").load(open(mod.__file__.replace("coa_amb2.py", "coa_amb2.json"), encoding="utf-8"))
 		tables = sorted(f["options"] for f in meta["fields"] if f["fieldtype"] == "Table")
-		self.assertEqual(tables, ["COA Quality Test Parameter", "SPC Batch Parameter"])
+		# TASKS-433 item C.8 (decision 498): a third table, the fillers. Its rows are not under the Approved lock's
+		# hook: their own controller refuses every write of a row by itself, in every state of the certificate.
+		self.assertEqual(tables, ["COA Filler", "COA Quality Test Parameter", "SPC Batch Parameter"])
+		tables.remove("COA Filler")
+		self.assertNotIn("COA Filler", hooks.doc_events)
+		filler_row = importlib.import_module("amb_w_tds.amb_w_tds.doctype.coa_filler.coa_filler").COAFiller
+		for event in ("before_insert", "before_validate", "on_trash", "before_rename"):
+			self.assertIs(getattr(filler_row, event), filler_row.refuse_written_alone, event)
 		# TASKS-384 B1: the result rows carry a second function after the lock (who filled); the lock stays first
 		filler = "amb_w_tds.certificate_rules.note_filler_of_row"
 		# TASKS-427 item B.4: a third function at `before_validate` (a row needs its parameter), between the two
