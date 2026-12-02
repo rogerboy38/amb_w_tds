@@ -14,6 +14,8 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+from amb_w_tds import certificate_rows
+
 
 class COAFiller(Document):
 	def get_invalid_links(self, is_submittable=False):
@@ -25,6 +27,8 @@ class COAFiller(Document):
 		return [], []
 
 	def refuse_written_alone(self, *args, **kwargs):
+		# Review of TASKS-433, finding 1: the user who may only share a customer certificate is told THAT rule
+		certificate_rows.refuse_restricted(self)
 		frappe.throw(
 			_(
 				"A row of the table Filled By (all) is written by the certificate's own save only: it cannot be added, changed, renamed or removed by itself."

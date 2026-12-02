@@ -201,8 +201,19 @@ class TestRowsOfApproved(unittest.TestCase):
 		filler = "amb_w_tds.certificate_rules.note_filler_of_row"
 		# TASKS-427 item B.4: a third function at `before_validate` (a row needs its parameter), between the two
 		parameter = "amb_w_tds.result_rows.refuse_row_without_parameter"
-		self.assertEqual(hooks.doc_events["COA Quality Test Parameter"], {"before_validate": [path, parameter, filler], "on_trash": [path, filler]})
-		self.assertEqual(hooks.doc_events["SPC Batch Parameter"], {"before_validate": path, "on_trash": path})
+		# Review of TASKS-433, finding 1: one function stands before the lock at both events (the user who may only
+		# share; `test_row_alone_sales_only_433` pins it and the other events it is registered at); the lock and what
+		# follows it are as before
+		first = "amb_w_tds.certificate_rows.refuse_restricted"
+		results = hooks.doc_events["COA Quality Test Parameter"]
+		self.assertEqual(results["before_validate"], [first, path, parameter, filler])
+		self.assertEqual(results["on_trash"], [first, path, filler])
+		spc = hooks.doc_events["SPC Batch Parameter"]
+		self.assertEqual((spc["before_validate"], spc["on_trash"]), ([first, path], [first, path]))
+		for events in (results, spc):
+			for event, paths in events.items():
+				if event not in ("before_validate", "on_trash"):
+					self.assertNotIn(path, paths, event)
 		self.assertEqual(sorted(mod.LOCKED_CHILD_DOCTYPES), tables)
 
 

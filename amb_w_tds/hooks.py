@@ -67,8 +67,14 @@ doc_events = {
     # saved, inserted or deleted by itself names the session user as the certificate's `filled_by` when it changes
     # a result (second function, after the lock): otherwise the row path would let a person change a result and
     # then approve it.
+    # Review of TASKS-433, finding 1 (decision 494): a row saved, inserted, deleted, renamed, submitted, cancelled or
+    # discarded BY ITSELF runs only the row's own events, so the user who may only share a customer certificate is
+    # refused HERE, first at every event the framework runs for a document written by itself, on every row DocType
+    # of COA AMB (`amb_w_tds.certificate_rows`; `COA Filler` asks the same from its controller). Only a row whose
+    # parent, sent or stored, is a COA AMB is judged. A save of the certificate itself runs no row event.
     "COA Quality Test Parameter": {
         "before_validate": [
+            "amb_w_tds.certificate_rows.refuse_restricted",
             "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_row_of_approved",
             # TASKS-427 item B.4 (decision 468): a result row saved by itself needs its parameter; judged after
             # the lock and before the filler is named (a refused row names nobody)
@@ -76,20 +82,62 @@ doc_events = {
             "amb_w_tds.certificate_rules.note_filler_of_row",
         ],
         "on_trash": [
+            "amb_w_tds.certificate_rows.refuse_restricted",
             "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_row_of_approved",
             "amb_w_tds.certificate_rules.note_filler_of_row",
         ],
+        "before_insert": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_update_after_submit": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "on_update_after_submit": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_cancel": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "on_cancel": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_discard": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_rename": ["amb_w_tds.certificate_rows.refuse_restricted"],
     },
     # TASKS-387 (decision 321): a customers row of a COA AMB saved, inserted or deleted by itself is refused when its
     # certificate is Approved, else names the session user as the certificate's `filled_by` (a change of the
     # customers list is filling). Rows of any other parent are not judged.
+    # `Customer Item` is ERPNext's DocType: an Item, a Promotional Scheme and a specification carry it too.
     "Customer Item": {
-        "before_validate": "amb_w_tds.certificate_rules.note_customer_row",
-        "on_trash": "amb_w_tds.certificate_rules.note_customer_row",
+        "before_validate": ["amb_w_tds.certificate_rows.refuse_restricted", "amb_w_tds.certificate_rules.note_customer_row"],
+        "on_trash": ["amb_w_tds.certificate_rows.refuse_restricted", "amb_w_tds.certificate_rules.note_customer_row"],
+        "before_insert": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_update_after_submit": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "on_update_after_submit": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_cancel": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "on_cancel": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_discard": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_rename": ["amb_w_tds.certificate_rows.refuse_restricted"],
     },
+    # `SPC Batch Parameter` is the lot app's DocType: Batch AMB and SPC Batch Record carry it too.
     "SPC Batch Parameter": {
-        "before_validate": "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_row_of_approved",
-        "on_trash": "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_row_of_approved",
+        "before_validate": [
+            "amb_w_tds.certificate_rows.refuse_restricted",
+            "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_row_of_approved",
+        ],
+        "on_trash": [
+            "amb_w_tds.certificate_rows.refuse_restricted",
+            "amb_w_tds.amb_w_tds.doctype.coa_amb2.coa_amb2.refuse_row_of_approved",
+        ],
+        "before_insert": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_update_after_submit": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "on_update_after_submit": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_cancel": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "on_cancel": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_discard": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_rename": ["amb_w_tds.certificate_rows.refuse_restricted"],
+    },
+    # The preservatives rows of both certificates (a Custom Field table; the DocType has no other parent).
+    "COA Preservative": {
+        "before_validate": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "on_trash": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_insert": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_update_after_submit": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "on_update_after_submit": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_cancel": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "on_cancel": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_discard": ["amb_w_tds.certificate_rows.refuse_restricted"],
+        "before_rename": ["amb_w_tds.certificate_rows.refuse_restricted"],
     },
 
     # TASKS-365 decision 128 (VM3 D12-4 a): the other documents that carry `SPC Batch Parameter` in a table of their

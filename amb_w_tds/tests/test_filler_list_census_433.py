@@ -7,7 +7,8 @@ that count, so that a reader or writer added later is noticed:
 
 - the old text field is named in five shipped files and nowhere else in the app (code, form scripts, fixtures,
   print formats, reports, pages, templates);
-- the table and its row DocType are named only by the rules, the row's own files, the two DocTypes and the patch;
+- the table and its row DocType are named only by the rules, the row's own files, the two DocTypes and the patch
+  (and, in their text only, by hooks.py and the module of the rows written by themselves);
 - the lot app names neither (it reads `filled_by` only, which did not change)."""
 
 import importlib.util
@@ -62,7 +63,11 @@ class TestWhoNamesTheListOfFillers(unittest.TestCase):
 				"amb_w_tds/doctype/coa_amb2/coa_amb2.json",
 				"amb_w_tds/doctype/coa_filler/coa_filler.json",
 				"amb_w_tds/doctype/coa_filler/coa_filler.py",
+				# review of TASKS-433, findings 1 and 2: the two files that say, in their text only, that the row's
+				# controller refuses a row written by itself (neither reads nor writes the table)
+				"certificate_rows.py",
 				"certificate_rules.py",
+				"hooks.py",
 				"patches/t433_fillers_to_rows.py",
 			],
 		)
