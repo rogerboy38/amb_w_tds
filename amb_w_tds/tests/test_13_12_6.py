@@ -98,7 +98,9 @@ class TestNothingElseMoved(unittest.TestCase):
 		self.assertIn(("Certificate Shared", "Cancel", "Cancelled"), rows)
 		# 13.12.21 (TASKS-387): + the two "Return for correction" rows (Pending Supervisor -> Draft)
 		# 13.12.22 (TASKS-388): + the second Pending Supervisor state row (edit right for Quality Manager)
-		self.assertEqual((len(w["states"]), len(w["transitions"])), (9, 11))
+		# TASKS-427 item B.2 (decision 478): the share row is three rows (Sales Manager, Marketing Manager, Quality
+		# Manager) where it was one (Quality User)
+		self.assertEqual((len(w["states"]), len(w["transitions"])), (9, 13))
 
 	def test_the_tds_and_bom_formula_workflows_keep_their_row_counts(self):
 		ws = _workflows()

@@ -151,10 +151,13 @@ class TestWorkflowFixture(unittest.TestCase):
 		# 13.12.4.1 (TASKS-270a): the twin gained the same Cancelled state and Cancel transition, nothing else.
 		# 13.12.6 (TASKS-280c): the twin KEEPS its Sales step — only COA AMB2's workflow ends at Approved.
 		rows = _rows(w)
-		self.assertEqual(rows[:8], AMB2_TRANSITIONS[:3] + [("Approved", "Submit for Sales Approval", "Certificate Shared", "Quality User", None, 1)] + AMB2_TRANSITIONS[3:])
-		self.assertEqual(len(rows), 11)
-		self.assertEqual(rows[8][:4], ("Certificate Shared", "Cancel", "Cancelled", "Quality Manager"))
-		self.assertEqual(rows[9:], RETURN_FOR_CORRECTION)
+		# TASKS-427 item B.2 (decision 478): the Sales step is given to Sales Manager, Marketing Manager and Quality
+		# Manager (three rows) where it was given to Quality User (one row).
+		share = [("Approved", "Submit for Sales Approval", "Certificate Shared", role, None, 1) for role in ("Sales Manager", "Marketing Manager", "Quality Manager")]
+		self.assertEqual(rows[:10], AMB2_TRANSITIONS[:3] + share + AMB2_TRANSITIONS[3:])
+		self.assertEqual(len(rows), 13)
+		self.assertEqual(rows[10][:4], ("Certificate Shared", "Cancel", "Cancelled", "Quality Manager"))
+		self.assertEqual(rows[11:], RETURN_FOR_CORRECTION)
 		twin_states = STATES[:5] + [("Certificate Shared", "1", "Quality User")] + STATES[5:] + [("Cancelled", "2", "Quality Manager")]
 		self.assertEqual([(s["state"], str(s["doc_status"]), s["allow_edit"]) for s in w["states"]], twin_states)
 
