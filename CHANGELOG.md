@@ -30,6 +30,9 @@ The share post shows the certificate, the product's code and name, the lot recor
 ### Fixes after the review of TASKS-427
 A save of an Item never changes its three last-certificate fields (a new `before_validate` doc event of Item puts the stored values back, so a form opened before an approval or a cancel cannot save the old ones); the final approval reads the filler list as the share does (another case, a "|" or two ids run together no longer let a filler approve); the `on_trash` event of item B.5 is removed, since an Approved certificate cannot be deleted; the patch's summary says which values its count does not see; one description corrected.
 
+### Fixes after the site run of TASKS-427
+The share's check against the customers' specifications no longer asks the sharer for Read on Customer-Specific Specification (a Sales Manager or Marketing Manager with Read, Write and Submit on COA AMB can share); the Item's four last-certificate entries also ship in a fixture file of their own (see item B.5 for the check after the migrate); the log line of a Raven post that is not sent is written at the default log level (in `logs/amb_w_tds.certificate_posts.log`, as an ERROR line; no Error Log row).
+
 ## 13.12.34 — 2026-12
 
 **One DocType permission row changed (COA AMB): `bench --site <site> migrate`.** No patch, no fixture record, no schema change. A backend restart (web + workers), `clear-cache`, and the assets (the two certificate form scripts and the Spanish translations changed). TASKS-426, items A, F and H.1; each is one commit. Item A (the public page) and item H.1 need no migrate and can be installed without the others.
