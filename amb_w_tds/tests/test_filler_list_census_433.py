@@ -67,6 +67,8 @@ class TestWhoNamesTheListOfFillers(unittest.TestCase):
 				# controller refuses a row written by itself (neither reads nor writes the table)
 				"certificate_rows.py",
 				"certificate_rules.py",
+				# TASKS-437 item D.2: reads the row DocType's META only (the length of `role`), never a row
+				"filler_role.py",
 				"hooks.py",
 				"patches/t433_fillers_to_rows.py",
 				# review of TASKS-433, finding 13: the Spanish of the row's two plain labels, for that DocType only

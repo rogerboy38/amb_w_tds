@@ -553,7 +553,7 @@ def set_filled_by(doc):
 	starts from the STORED rows (`keep_stored_fillers`: never the rows the caller sent; never emptied, so a save
 	that enters Draft again, by Return for correction, the Reject or a Reopen, keeps them, and the one who returns
 	or rejects changes nothing, so is not added for that). When this save changes what the certificate certifies,
-	the session user gets a row, unless one names that user already: with the role held now (`filler_role.held_now`) and the
+	the session user gets a row, unless one names that user already: with the roles held now (`filler_role.held_now`) and the
 	time of this save. A later fill by the same user adds no row and changes none. In that same save the stored
 	`filled_by`, when it is ANOTHER user and no row names them, gets a row too, before the session user's (TASKS-391
 	review, finding 1: a certificate stored before the list existed carries only `filled_by`, and that user is

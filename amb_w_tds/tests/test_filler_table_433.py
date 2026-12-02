@@ -3,8 +3,9 @@ person.
 
 - One row per user (`user`, `role`, `filled_on`), written at that user's FIRST fill; a later fill adds no row and
   changes none.
-- `role` is the first role the user holds at that moment of those the certificate's workflow names, in the order
-  of its transition rows; empty when none. It is a record: no rule reads it, and it exempts nobody.
+- `role` is every role the user holds at that moment of those the certificate's workflow names, in the order of
+  its transition rows, joined by ", " (TASKS-437 item D.2, decision 515; the first one only until 13.12.36: see
+  `test_filler_roles_all_437`); empty when none. It is a record: no rule reads it, and it exempts nobody.
 - A user who is the `user` of a row, or `filled_by`, or a word of the old text list, may not approve and may not
   share, whatever roles they hold. The match is on the id, without regard to case.
 - The table cannot be written by a caller: the rows judged and stored are the STORED rows plus the server's own
@@ -90,6 +91,13 @@ def workflow_site(roles_held, doctype="COA AMB", active=True):
 		transitions=[frappe._dict(t) for t in workflows[name]["transitions"]]
 	)
 	fake.get_roles.side_effect = lambda *a: list(roles_held)
+	# TASKS-437 item D.2: the column's length, as the shipped DocType gives it (no `length`: Frappe's default)
+	with open(
+		os.path.join(PKG, "amb_w_tds", "doctype", "coa_filler", "coa_filler.json"), encoding="utf8"
+	) as f:
+		fields = {d["fieldname"]: frappe._dict(d) for d in json.load(f)["fields"]}
+	fake.get_meta.side_effect = lambda dt: frappe._dict(get_field=fields.get) if dt == "COA Filler" else None
+	fake.db.VARCHAR_LEN = 140
 	return fake
 
 
@@ -201,11 +209,12 @@ class TestTheRoleOfARow(unittest.TestCase):
 				"Workflow", {"document_type": doctype, "is_active": 1}, "name"
 			)
 
-	def test_the_first_of_them_that_the_user_holds(self):
+	def test_every_one_of_them_that_the_user_holds_in_the_workflows_order(self):
+		"""TASKS-437 item D.2 (decision 515): every one, no longer the first only."""
 		for held, role in (
-			(["Quality Manager", "Quality User", "System Manager"], "Quality User"),
-			(["System Manager", "Sales Manager", "Quality Manager"], "Quality Manager"),
-			(["Marketing Manager", "Sales Manager"], "Sales Manager"),
+			(["Quality Manager", "Quality User", "System Manager"], "Quality User, Quality Manager"),
+			(["System Manager", "Sales Manager", "Quality Manager"], "Quality Manager, Sales Manager"),
+			(["Marketing Manager", "Sales Manager"], "Sales Manager, Marketing Manager"),
 			(["Marketing Manager", "All", "Desk User"], "Marketing Manager"),
 		):
 			with mock.patch.object(filler_role, "frappe", workflow_site(held)):
