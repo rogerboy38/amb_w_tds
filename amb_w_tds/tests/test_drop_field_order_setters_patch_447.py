@@ -127,6 +127,16 @@ class TestPatch(unittest.TestCase):
 		site.run()
 		self.assertEqual(site.deletes, [])
 
+	def test_a_setter_of_the_same_doctype_and_property_under_another_name_is_kept(self):
+		"""Second read, finding 2: the name is part of the filter, not only the DocType and the property."""
+		name, doctype = patch.SETTERS[0]
+		other = setter(f"{name}-kept", doctype, "field_order", json.dumps(["naming_series"]))
+		site = Site(other)
+		result, said = site.run()
+		self.assertEqual((result, site.deletes), ([], []))
+		self.assertIn(other["name"], site.records)
+		self.assertEqual(said, [f"{patch.NAME}: nothing to delete"])
+
 	def test_it_deletes_exactly_the_certificates_setters(self):
 		self.assertEqual(sorted(patch.SETTERS), sorted((f"{dt}-main-field_order", dt) for dt in JSON_DECIDES))
 
@@ -152,6 +162,27 @@ class TestFixtureAndJson(unittest.TestCase):
 				or r.get("name") in {name for name, _dt in patch.SETTERS}
 			)
 		]
+		self.assertEqual(found, [])
+
+	def test_the_lot_app_ships_no_field_order_setter_of_these_doctypes_either(self):
+		"""Second read, finding 3: Frappe imports every installed app's fixtures, so the lot app must not ship one
+		either. Skipped when the lot app is not on the path."""
+		import importlib.util
+
+		spec = importlib.util.find_spec("amb_w_spc")
+		if spec is None or not spec.submodule_search_locations:
+			self.skipTest("the lot app is not on the path")
+		folder = os.path.join(next(iter(spec.submodule_search_locations)), "fixtures")
+		found = []
+		for path in sorted(glob.glob(os.path.join(folder, "*.json"))):
+			with open(path, encoding="utf8") as f:
+				data = json.load(f)
+			for r in data if isinstance(data, list) else []:
+				if r.get("doctype") == "Property Setter" and (
+					(r.get("doc_type") in JSON_DECIDES and r.get("property") == "field_order")
+					or r.get("name") in {name for name, _dt in patch.SETTERS}
+				):
+					found.append((os.path.basename(path), r.get("name")))
 		self.assertEqual(found, [])
 
 	def test_the_json_field_order_holds_every_field_once_in_the_fields_order(self):
