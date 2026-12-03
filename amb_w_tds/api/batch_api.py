@@ -4,16 +4,35 @@
 import frappe
 from frappe import _
 
+LOT_DOCTYPE = "Batch AMB"
+
+
+def readable_lot_records(**query):
+    """TASKS-446 item B.7 (decision 573 a): the lot records (Batch AMB) of `query` that the user may read, through
+    the framework's permission-aware list query `frappe.get_list` (role read or select, if-owner, user permissions,
+    permission query conditions of hooks and server scripts, shares), where `frappe.get_all` read every record.
+
+    A user who may read no lot record at all (no role read or select, nothing shared) is refused by `get_list` with a
+    PermissionError: here that is the empty list, and every message the refused query put in the response's message
+    log is taken back, so a widget that polls gets no message box and writes no Error Log for it."""
+    mark = len(frappe.message_log)
+    try:
+        return frappe.get_list(LOT_DOCTYPE, **query)
+    except frappe.PermissionError:
+        del frappe.message_log[mark:]
+        return []
+
 
 @frappe.whitelist()
 def get_running_batch_announcements(include_companies=True, include_plants=True, include_quality=True):
     """
     Get running batch announcements for widget display
+
+    TASKS-446 item B.7 (decision 573 a): only the lot records the user may read (`readable_lot_records`).
     """
     try:
         # Get running batches
-        batches = frappe.get_all(
-            'Batch AMB',
+        batches = readable_lot_records(
             filters={
                 'docstatus': ['!=', 2],  # Not cancelled
                 'batch_status': ['in', ['Draft', 'In Progress', 'Running']]
