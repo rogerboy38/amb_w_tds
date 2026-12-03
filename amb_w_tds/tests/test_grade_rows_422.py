@@ -431,6 +431,8 @@ class TestACopyKeepsTheGradeMark(unittest.TestCase):
 		with (
 			mock.patch.object(module, "frappe", f),
 			mock.patch.object(module, "_", lambda text, *a, **k: text),
+			# TASKS-446 item B.4: the source is read through the release previews' quiet read
+			mock.patch("amb_w_tds.api.release_preview._certificate", return_value=source),
 		):
 			module.duplicate_coa("SRC")
 		(row,) = [values for table, values in appended if table == "coa_quality_test_parameter"]

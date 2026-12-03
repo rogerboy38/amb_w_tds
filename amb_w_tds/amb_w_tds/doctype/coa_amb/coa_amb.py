@@ -889,10 +889,17 @@ def duplicate_coa(source_coa, new_batch=None):
     """Duplicate an existing COA for a new batch.
 
     TASKS-444 item N1 (decision 560): the user must be allowed to read the source. The read is checked
-    before anything is copied, outside the `try` below, so the framework's refusal reaches the caller as
-    it is (a PermissionError, no Error Log) and nothing of the source is returned or inserted."""
-    source = frappe.get_doc('COA AMB', source_coa)
-    source.check_permission("read")
+    before anything is copied, outside the `try` below, so the refusal reaches the caller as it is (a
+    PermissionError, no Error Log) and nothing of the source is returned or inserted.
+
+    TASKS-446 item B.4 (decision 570, N5 for the Duplicate): a source the user may not read and a source that does
+    not exist get the same answer: the same PermissionError, the same sentence ("{doctype} {name}: your user may
+    not read this certificate, or it does not exist.") and the same message log (that sentence alone). The source is
+    read through the release previews' own quiet read (`release_preview._certificate`: the framework's "not found"
+    message and every message its permission question prints are taken back, `messages_taken_back`)."""
+    from amb_w_tds.api import release_preview
+
+    source = release_preview._certificate('COA AMB', source_coa)
     try:
         # Create new COA
         new_coa = frappe.new_doc('COA AMB')
