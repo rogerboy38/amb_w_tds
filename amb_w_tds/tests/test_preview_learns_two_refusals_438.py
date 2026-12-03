@@ -11,6 +11,7 @@ or because no stock Batch is linked to its lot record or below it.
 import csv
 import inspect
 import os
+import re
 import shutil
 import unittest
 from unittest import mock
@@ -208,6 +209,47 @@ class TestNoNewText(unittest.TestCase):
 			block = text[text.index("function approval_lines(") :].split("\n}\n")[0]
 			self.assertIn("preview.refused_by === 'certificate'", block)
 			self.assertTrue({"Product: {0}", "Product: {0} ({1})"} <= spanish)
+
+
+class TestTheSpanishOfTheRefusals(unittest.TestCase):
+	"""Review of TASKS-438, finding 5: the sentences the preview now shows (the whole refusal, its two reasons) and
+	the title of the approval's refusal have their Spanish row, with the same placeholders, once each."""
+
+	def rows(self):
+		with open(os.path.join(node433.PKG, "translations", "es.csv"), encoding="utf-8", newline="") as f:
+			return [r for r in csv.reader(f) if r]
+
+	def texts(self):
+		found = []
+		for fn in (rules.refusal, rules._refuse, rules.no_filler_reason, rules.lot_batches_or_reason):
+			found += re.findall(r'_\(\s*"((?:[^"\\]|\\.)*)"\s*\)', inspect.getsource(fn))
+		return found
+
+	def test_each_has_its_spanish_with_the_same_placeholders(self):
+		texts = self.texts()
+		self.assertEqual(len(texts), 5, texts)
+		self.assertIn("{0} {1} cannot be approved: {2}", texts)
+		self.assertIn("Approval refused", texts)
+		spanish = {r[0]: r[1] for r in self.rows() if not r[2]}
+		for text in texts:
+			with self.subTest(text=text[:40]):
+				self.assertTrue(spanish.get(text), text)
+				self.assertNotEqual(spanish[text], text)
+				self.assertEqual(
+					sorted(re.findall(r"\{\d\}", text)), sorted(re.findall(r"\{\d\}", spanish[text]))
+				)
+
+	def test_once_each(self):
+		keys = [(r[0], r[2]) for r in self.rows()]
+		for text in self.texts():
+			self.assertEqual(keys.count((text, "")), 1, text)
+
+	def test_the_preview_s_sentence_in_spanish(self):
+		spanish = {r[0]: r[1] for r in self.rows() if not r[2]}
+		doc = frappe._dict(doctype="COA AMB2", name="COA-1", filled_by=None, batch_reference="LOT-1")
+		with mock.patch.object(rules, "_", lambda text: spanish.get(text, text)):
+			said = rules.approval_refused_for(doc)
+		self.assertTrue(said.startswith("COA AMB2 COA-1 no se puede aprobar: no consta quién ingresó"), said)
 
 
 if __name__ == "__main__":
