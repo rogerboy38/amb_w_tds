@@ -23,6 +23,8 @@ ALLOW_SALES_LABEL = "Allow Sales"
 LOT_DOCTYPE = "Batch AMB"
 # The lot's item is the Work Order's item, as the lot picker shows it.
 LOT_ITEM_FIELD = "item_to_manufacture"
+# TASKS-428 item F.2: a Container gets its Receipt certificate
+CONTAINER_LEVEL = "3"
 
 
 def certificate_type_for_item(item_code):
@@ -44,10 +46,18 @@ def make_certificate_for_lot(lot):
 	filled on the server by its `before_insert` (the specification's customers, else the Item's).
 
 	The product is the specification's product when the lot names a specification (that is what the certificate
-	carries after its insert), else the lot's item. The caller needs read on the lot and create on the certificate."""
+	carries after its insert), else the lot's item. The caller needs read on the lot and create on the certificate.
+
+	TASKS-428 item F.2: for a Container (level 3) the certificate is its Receipt certificate, a COA AMB2 on the newest
+	submitted specification of type Receipt of the Container's item (`amb_w_tds.receipt.make_receipt_certificate`),
+	else refused. A lot or a sub-lot is as before."""
 	lot_doc = frappe.get_doc(LOT_DOCTYPE, lot)
 	lot_doc.check_permission("read")
 	level = certificate_rules.lot_level(lot_doc.get(certificate_rules.LOT_LEVEL_FIELD))
+	if level == CONTAINER_LEVEL:
+		from amb_w_tds import receipt
+
+		return receipt.make_receipt_certificate(lot_doc)
 	if level not in certificate_rules.CERTIFICATE_LEVELS:
 		frappe.throw(certificate_rules.lot_level_refusal(lot_doc.name, level), title=_("Certificate"))
 	specification = lot_doc.get("tds_link")

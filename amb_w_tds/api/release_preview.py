@@ -237,17 +237,22 @@ def withdrawal(doctype, name):
 
 	TASKS-438 item E.5 (decision 528): `effect` is what the withdrawal does to the lot record, in the server's own
 	words (`certificate_rules.withdrawal_effect`: "it takes the release away from lot record …" only when this
-	certificate released it), and `released` says whether it did."""
+	certificate released it), and `released` says whether it did.
+
+	TASKS-428 item F.2: for a Receipt certificate (`receipt` true) the lot app is not asked: it set no lot status, so
+	no lot record changes (no `records`), and `effect` speaks of the Container's receipt state."""
 	doc = _certificate(doctype, name)
 	lot = doc.get("batch_reference")
+	receipt = rules.is_receipt_certificate(doc)
 	asked = NO_LOT
-	if lot:
+	if lot and not receipt:
 		standing = rules.standing_certificates(lot, doc.doctype, doc.name)
 		asked = _lot_preview(PREVIEW_WITHDRAWAL, doc.doctype, doc.name, lot, standing=standing)
 	return dict(
 		_answer(doc, lot, asked),
 		effect=rules.withdrawal_effect(doc, lot),
 		released=rules.what_it_gave(doc, lot)[0] == rules.RELEASED,
+		receipt=receipt,
 	)
 
 
@@ -286,12 +291,17 @@ def approval(doctype, name):
 	recorded on the certificate or no stock Batch is linked to its lot record or below it, `refused` is the server's
 	own sentence (`certificate_rules.approval_refused_for`, the function the approval's refusals read their text
 	from) and `refused_by` is "certificate"; the lot app is then not asked. A refusal of the lot app's preview has
-	`refused_by` "lot app". The forms then show the sentence and Close only (decision 492)."""
+	`refused_by` "lot app". The forms then show the sentence and Close only (decision 492).
+
+	TASKS-428 item F.2: for a Receipt certificate (`receipt` true) the lot app is not asked and no lot status is
+	shown (`becomes` and `by_result` None); `effect` says what the approval does to the Container's receipt state
+	(`amb_w_tds.receipt.approval_effect`). Its result other than Pass or Fail is a refusal of the certificate."""
 	doc = _certificate(doctype, name)
 	lot = doc.get("batch_reference")
 	result = doc.get("overall_result")
 	held = rules.held_rows(doc)
-	mapped = rules.RESULT_TO_LOT_STATUS.get(result)
+	receipt = rules.is_receipt_certificate(doc)
+	mapped = None if receipt else rules.RESULT_TO_LOT_STATUS.get(result)
 	asked = NO_LOT
 	refused = rules.approval_refused_for(doc)
 	if refused:
@@ -308,8 +318,16 @@ def approval(doctype, name):
 		held_rows=held,
 		result=result or None,
 		by_result=mapped if (lot and not held) else None,
+		receipt=receipt,
+		effect=_receipt_approval_effect(doc) if (receipt and not held and not refused) else None,
 	)
 	return answer
+
+
+def _receipt_approval_effect(doc):
+	from amb_w_tds import receipt
+
+	return receipt.approval_effect(doc)
 
 
 @frappe.whitelist()

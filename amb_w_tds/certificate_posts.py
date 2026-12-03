@@ -206,9 +206,14 @@ def post(kind, doc, lot=None):
 
 def on_update(doc, method=None):
 	"""Both certificates: the final approval released the lot; the Reject of an Approved certificate took the
-	release back. A certificate that names no lot record has no lot post."""
+	release back. A certificate that names no lot record has no lot post. TASKS-428 item F.2: nor has a Receipt
+	certificate (its specification of type Receipt): it releases no lot and takes no release back."""
 	try:
 		if doc.doctype not in rules.STATE_FIELD:
+			return
+		if not (rules.becomes_approved(doc) or rules.leaves_approved(doc)):
+			return
+		if rules.is_receipt_certificate(doc):
 			return
 		if rules.becomes_approved(doc):
 			kind, lot = RELEASED, doc.get("batch_reference")

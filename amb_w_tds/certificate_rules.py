@@ -1448,6 +1448,13 @@ def specification_type(name):
 	return specification_types([name]).get(cstr(name), ANALYSIS_SPECIFICATION)
 
 
+def is_receipt_certificate(doc):
+	"""TASKS-428 item F.2: the certificate's specification is of type Receipt (`amb_w_tds.receipt`). One read; a
+	certificate without a specification is not one."""
+	specification = doc.get("linked_tds")
+	return bool(specification) and specification_type(specification) == RECEIPT_SPECIFICATION
+
+
 # TASKS-425 item G.1 (decision 448): the grade mark of a certificate row is the specification's, checked on the
 # server at Review (the save that takes the certificate into Validated) and at the final approval.
 VALIDATED = "Validated"
@@ -1587,6 +1594,16 @@ def refuse_grade_marks_that_differ(doc):
 		)
 
 
+def refuse_receipt_rows(doc):
+	"""TASKS-428 item F.2: at the Review and at the final approval (`enters_review_or_approval`), a Receipt
+	certificate carries grade rows only (`amb_w_tds.receipt.refuse_rows_that_are_not_grade_rows`)."""
+	if not enters_review_or_approval(doc) or not is_receipt_certificate(doc):
+		return
+	from amb_w_tds import receipt
+
+	receipt.refuse_rows_that_are_not_grade_rows(doc)
+
+
 def refusal(doc, reason):
 	"""The whole sentence of an approval that is refused for `reason` (what `_refuse` throws)."""
 	return _("{0} {1} cannot be approved: {2}").format(_(doc.doctype), doc.name or "", reason)
@@ -1614,8 +1631,19 @@ def approval_refused_for(doc):
 	or below it (`lot_batches_or_reason`), in the order the approval asks them; else None. The other refusals of
 	`refuse_unless_approvable` are not judged here (they depend on who approves, or are shown by the preview in
 	their own way: a Held row)."""
-	reason = no_filler_reason(doc) or lot_batches_or_reason(doc)[1]
+	reason = receipt_result_reason(doc) or no_filler_reason(doc) or lot_batches_or_reason(doc)[1]
 	return refusal(doc, reason) if reason else None
+
+
+def receipt_result_reason(doc):
+	"""TASKS-428 item F.2 (point 4 of the design brief): the reason a Receipt certificate's approval is refused for its
+	result (only Pass or Fail are approved: `amb_w_tds.receipt.result_reason`), else None. Not asked while a row is
+	Held: that refusal comes first and is shown by the preview in its own way."""
+	if held_rows(doc) or not is_receipt_certificate(doc):
+		return None
+	from amb_w_tds import receipt
+
+	return receipt.result_reason(doc)
 
 
 def refuse_unless_approvable(doc):
@@ -1641,6 +1669,10 @@ def refuse_unless_approvable(doc):
 				doc.get("overall_result") or _("empty")
 			),
 		)
+	# TASKS-428 item F.2: a Receipt certificate only with Pass or Fail
+	receipt_reason = receipt_result_reason(doc)
+	if receipt_reason:
+		_refuse(doc, receipt_reason)
 	unrecorded = no_filler_reason(doc)
 	if unrecorded:
 		_refuse(doc, unrecorded)
@@ -1773,6 +1805,10 @@ def refuse_wrong_type(doc):
 	product = doc.get("product_item")
 	if not product or (before and before.get("product_item") == product):
 		return
+	if is_receipt_certificate(doc):
+		# TASKS-428 item F.2 (point 4): a Receipt certificate is a COA AMB2 whatever "Allow Sales" says; on a COA AMB it
+		# is refused by `refuse_lot_level`
+		return
 	from amb_w_tds.api.certificate import ALLOW_SALES_LABEL, CUSTOMER_CERTIFICATE, certificate_type_for_item
 
 	expected = certificate_type_for_item(product)
@@ -1802,14 +1838,36 @@ def lot_level_refusal(lot, level):
 	).format(lot, level)
 
 
+# TASKS-428 item F.2: the level rule is judged when one of these changes (and at the final approval)
+LEVEL_JUDGED_FIELDS = ("batch_reference", "linked_tds")
+
+
 def refuse_lot_level(doc):
 	"""TASKS-384 B3/B4 (decision 319): a certificate names a lot or a sub-lot, never a record below them. Judged in
 	the save that sets or changes the lot, so the wrong record is refused when it is chosen and not only when the
 	certificate is approved. On a site whose lot records have no level field nothing is read and nothing is
-	refused."""
+	refused.
+
+	TASKS-428 item F.2 (decisions 474, 476, 532): by the type of the certificate's specification. A Receipt
+	specification makes a COA AMB2 for ONE Container (level 3) and nothing else (`amb_w_tds.receipt.refuse_receipt_record`:
+	a COA AMB on it is refused, so is a lot or a sub-lot, and the final approval of one that names no Container); an
+	Analysis specification keeps the lot and the sub-lot (levels 1 and 2), so an Analysis certificate on a Container
+	is refused. Judged in the save that sets or changes the lot OR the specification, and again at the final
+	approval (a certificate stored before this rule meets it there)."""
 	lot = doc.get("batch_reference")
 	before = _before(doc)
-	if not lot or (before and before.get("batch_reference") == lot):
+	if (
+		before
+		and not becomes_approved(doc)
+		and all(cstr(before.get(f)) == cstr(doc.get(f)) for f in LEVEL_JUDGED_FIELDS)
+	):
+		return
+	if is_receipt_certificate(doc):
+		from amb_w_tds import receipt
+
+		receipt.refuse_receipt_record(doc)
+		return
+	if not lot:
 		return
 	if not frappe.get_meta(LOT_DOCTYPE).has_field(LOT_LEVEL_FIELD):
 		return
@@ -2010,7 +2068,10 @@ RELEASED, DECIDED = "released", "decided"
 def what_it_gave(doc, lot):
 	"""-> (RELEASED, status) when this certificate released lot record `lot` (above); (DECIDED, status) when the
 	record's status comes from this certificate and is no release; (None, None) otherwise. Reads the record as it is
-	stored now (before the withdrawal writes it). Writes nothing."""
+	stored now (before the withdrawal writes it). Writes nothing. TASKS-428 item F.2: a Receipt certificate gave no
+	lot record anything, so nothing is read: (None, None)."""
+	if lot and is_receipt_certificate(doc):
+		return None, None
 	if not lot or not all(frappe.get_meta(LOT_DOCTYPE).has_field(f) for f in LOT_RELEASE_FIELDS):
 		return None, None
 	record = frappe.db.get_value(LOT_DOCTYPE, lot, list(LOT_RELEASE_FIELDS), as_dict=True)
@@ -2038,6 +2099,11 @@ def withdrawal_effect(doc, lot, done=False, gave=None):
 		return _(
 			"it withdraws the approval of a certificate that names no lot record (no lot record changes)"
 		)
+	if is_receipt_certificate(doc):
+		# TASKS-428 item F.2: no lot record's status changes; the sentence speaks of the Container's receipt state
+		from amb_w_tds import receipt
+
+		return receipt.withdrawal_effect(doc, lot, done=done)
 	gave, status = gave if gave is not None else what_it_gave(doc, lot)
 	if gave == RELEASED:
 		if done:
@@ -2188,7 +2254,8 @@ def standing_certificates(lot, doctype, name):
 	"""TASKS-390 (decision 338): EVERY other certificate of the same lot record that still stands (the definition of
 	`standing_certificate` below, unchanged), the one approved last first (then saved last). Returned as a list of
 	{"doctype", "name", "result"}, empty when none stands. Passed to amb_w_spc as `others` at an approval and as
-	`standing` at a withdrawal, where the record takes the worst of them."""
+	`standing` at a withdrawal, where the record takes the worst of them. TASKS-428 item F.2: a Receipt certificate is
+	never one of them."""
 	found = []
 	for certificate_doctype, field in STATE_FIELD.items():
 		standing_states = [(APPROVED, 0)]
@@ -2201,12 +2268,26 @@ def standing_certificates(lot, doctype, name):
 			for row in frappe.get_all(
 				certificate_doctype,
 				filters=filters,
-				fields=["name", "overall_result", "approval_date", "modified", "approved_by", "filled_by"],
+				fields=[
+					"name",
+					"overall_result",
+					"approval_date",
+					"modified",
+					"approved_by",
+					"filled_by",
+					"linked_tds",
+				],
 			):
 				if row.get("overall_result") in RESULT_TO_LOT_STATUS and _approved_by_another(row):
 					found.append(
 						(cstr(row.get("approval_date")), cstr(row.get("modified")), certificate_doctype, row)
 					)
+	# TASKS-428 item F.2: a Receipt certificate (its specification of type Receipt) is never in force for a lot
+	# record: it sets no status. Left out for the lot app's `others` and `standing`, for the release preview and
+	# for the warehouse app's shipping check (decision 395). One read of the specifications' types, none when
+	# nothing was found.
+	types = specification_types([row.get("linked_tds") for *_rest, row in found])
+	found = [f for f in found if types.get(cstr(f[3].get("linked_tds"))) != RECEIPT_SPECIFICATION]
 	found.sort(key=lambda f: f[:3], reverse=True)
 	return [
 		{"doctype": certificate_doctype, "name": row.get("name"), "result": row.get("overall_result")}
@@ -2242,6 +2323,11 @@ def write_lot(doc):
 		reason = refuse_withdrawal_without_reason(doc, lot)
 		keep_withdrawal_reason(doc, reason, lot)
 	if not lot:
+		return
+	if is_receipt_certificate(doc):
+		# TASKS-428 item F.2 (decisions 474, 476): a Receipt certificate writes no lot status, ever: the lot app is not
+		# called (no `certificate_approved`, no status source, no `coa_amb2` link). Its approval and its withdrawal
+		# change only what `amb_w_tds.receipt.receipt_states` derives; the withdrawal's reason was kept above.
 		return
 	# TASKS-390 (decision 338): every other certificate that stands for the record is passed, so that amb_w_spc gives
 	# the record the worst of them (Failed over Hold over Passed).
@@ -2349,6 +2435,7 @@ def apply(doc):
 	clear_signature_on_filling(doc, filling)
 	# TASKS-425 item G.1 (decision 448): at Review and at the final approval, before the approval's own checks
 	refuse_grade_marks_that_differ(doc)
+	refuse_receipt_rows(doc)  # TASKS-428 item F.2
 	set_approval(doc)
 	note_lot_move(doc)
 

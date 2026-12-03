@@ -448,8 +448,9 @@ class TestMakeCertificateForLot(unittest.TestCase):
 		made.insert.assert_not_called()
 
 	def test_a_container_gets_no_certificate_and_nothing_is_inserted(self):
-		"""Review 6."""
-		for level in ("3", "4"):
+		"""Review 6. TASKS-428 item F.2: a record below a Container (level 4, 5) still gets none; a Container (level 3)
+		gets its Receipt certificate, pinned in test_receipt_certificate_428."""
+		for level in ("4", "5"):
 			lot = Lot(tds_link="TDS-1", custom_batch_level=level)
 			out, made = self.make(lot, specs={"TDS-1": {"product_item": "MIX-1"}})
 			self.assertIn(f"Lot record LOTE-1 is a level {level} record", out)

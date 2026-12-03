@@ -266,6 +266,10 @@ def site(
 			return batch_field
 		if dt == "Batch AMB":
 			return parent_field
+		if dt == rules.SPECIFICATION_DOCTYPE:
+			# TASKS-428 item F.1: the specifications of this stand-in site have no type field, so every certificate is
+			# an Analysis one, as before (the Receipt certificate has its own tests: test_receipt_certificate_428)
+			return False
 		return nc_field
 
 	fake = types.SimpleNamespace(

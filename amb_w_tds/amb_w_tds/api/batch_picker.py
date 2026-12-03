@@ -17,7 +17,14 @@ before.
 A certificate is made for a lot (level 1) or a sub-lot (level 2), never for a record below them (decision 319): both
 sets carry that term, and a record whose level is empty is a level 1 record. On a site where Batch AMB has no
 `custom_batch_level` field the term is left out.
+
+TASKS-428 item F.2: the COA AMB2 form passes its specification (`filters` {"linked_tds": ...}). When that
+specification is of type Receipt (`certificate_rules.specification_type`, decided here and not in the browser) the
+picker offers Containers (level 3) only, not Cancelled, whatever their quality status: a Receipt certificate inspects
+one Container and sets no status. Any other specification, or none, keeps the terms above.
 """
+
+import json
 
 import frappe
 
@@ -31,6 +38,8 @@ INHERITED = "Inherited"
 # The level of a lot record; "" stands for a record whose level was never set, which is a level 1 record.
 LEVEL_FIELD = "custom_batch_level"
 CERTIFICATE_LEVELS = ["1", "2", ""]
+# TASKS-428 item F.2: the level a Receipt certificate names
+RECEIPT_LEVELS = ["3"]
 SEARCH_FIELDS = ["name", "title", "custom_golden_number", "item_to_manufacture"]
 
 
@@ -53,6 +62,37 @@ def inherited_filters():
 def level_filter():
     """The term both sets carry: a lot or a sub-lot (an empty level is level 1)."""
     return [BATCH_DOCTYPE, LEVEL_FIELD, "in", CERTIFICATE_LEVELS]
+
+
+def receipt_filters():
+    """TASKS-428 item F.2: the one set of a Receipt certificate: a Container, not Cancelled (no status term)."""
+    return [
+        [BATCH_DOCTYPE, "batch_status", "!=", CANCELLED],
+        [BATCH_DOCTYPE, LEVEL_FIELD, "in", RECEIPT_LEVELS],
+    ]
+
+
+def specification_of(filters):
+    """The specification the form passed in `filters` (a dict, or its JSON text), or None."""
+    if isinstance(filters, str):
+        try:
+            filters = json.loads(filters)
+        except ValueError:
+            return None
+    if not isinstance(filters, dict):
+        return None
+    specification = filters.get("linked_tds")
+    return specification if isinstance(specification, str) and specification else None
+
+
+def for_receipt(filters):
+    """True when the form's specification is of type Receipt (TASKS-428 item F.2)."""
+    specification = specification_of(filters)
+    if not specification:
+        return False
+    from amb_w_tds import certificate_rules
+
+    return certificate_rules.specification_type(specification) == certificate_rules.RECEIPT_SPECIFICATION
 
 
 def has_level_field():
@@ -78,6 +118,21 @@ def search_batches(doctype=None, txt="", searchfield=None, start=0, page_len=20,
 
     def line(r):
         return (r.name, r.item_to_manufacture or "-", f"{r.quality_status or '-'} / {r.batch_status or '-'}")
+
+    if for_receipt(filters):
+        # TASKS-428 item F.2: Containers only; on a site without the level field no record can be told a Container
+        if not has_level_field():
+            return []
+        rows = frappe.get_list(
+            BATCH_DOCTYPE,
+            filters=receipt_filters(),
+            or_filters=or_filters,
+            fields=fields,
+            order_by=order_by,
+            start=start,
+            page_length=page_len,
+        )
+        return [line(r) for r in rows]
 
     if not has_source_field():
         rows = frappe.get_list(
