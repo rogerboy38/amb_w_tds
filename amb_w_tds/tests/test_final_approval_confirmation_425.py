@@ -50,6 +50,8 @@ def pending(doctype, state="Pending Supervisor", lot="LOT-1", result="Pass", row
 	"""A stored certificate in review, with its product, lot, result and rows."""
 	d = item_d.stored(doctype, state, lot=lot)
 	d.product_item, d.item_name, d.overall_result = "ITEM-1", "Invented product", result
+	# TASKS-438 item E.2: a filler is recorded (the preview refuses an approval without one)
+	d.filled_by = "filler.f"
 	setattr(d, rules.RESULT_TABLE, [row("r1", "5")] if rows is None else rows)
 	return d
 
@@ -70,7 +72,16 @@ class Endpoint(item_d.Endpoint):
 		extra = mock.patch.object(rules, "lot_items", lambda lot: self.lot_items)
 		extra.start()
 		self.patches.append(extra)
+		# TASKS-438 item E.2: a stock Batch is linked to the lot (the preview refuses an approval without one)
+		linked = mock.patch.object(rules, "lot_batches_or_reason", linked_batch)
+		linked.start()
+		self.patches.append(linked)
 		return self
+
+
+def linked_batch(doc):
+	"""`certificate_rules.lot_batches_or_reason` on a site where one stock Batch is linked to the lot."""
+	return (["BATCH-1"], None) if doc.get("batch_reference") else ([], None)
 
 
 class TestWhichActionIsTheFinalApproval(unittest.TestCase):
@@ -547,6 +558,7 @@ class TestTheConfirmationSaysWhatTheApprovalThenWrites(unittest.TestCase):
 			live.running(both_apps.APPROVER),
 			mock.patch.object(api, "_certificate", lambda dt, n: certificate),
 			mock.patch.object(rules, "lot_items", lambda lot: ["ITEM-1"]),
+			mock.patch.object(rules, "lot_batches_or_reason", linked_batch),
 			# TASKS-426 item H.1: the Item is not read here (no site); the product's name is not this test's subject
 			mock.patch.object(api, "product_name", lambda doc: doc.get("item_name")),
 		):

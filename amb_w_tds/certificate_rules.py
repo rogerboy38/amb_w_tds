@@ -1235,31 +1235,37 @@ def lot_batches(lot):
 	return frappe.get_all("Batch", filters={BATCH_LOT_FIELD: ["in", lot_records(lot)]}, pluck="name")
 
 
+def lot_batches_or_reason(doc):
+	"""TASKS-438 item E.2 (decision 525): the Batches the two approval checks read (`lot_batches`), or the reason the
+	approval is refused for want of them. -> (batches, None), or ([], the reason). A certificate that names a lot
+	record has a reason when the site's `Batch` has no `custom_batch_amb` field (no Batch can name a lot there), or
+	when no Batch is linked to the record or to any record below it. A certificate that names no lot record: ([],
+	None). Read by the approval (`approvable_lot_batches`) and by its preview (`approval_refused_for`): one text."""
+	lot = doc.get("batch_reference")
+	if not lot:
+		return [], None
+	if not frappe.get_meta("Batch").has_field(BATCH_LOT_FIELD):
+		return [], _(
+			"on this site Batch has no field {0}, so no stock Batch can be linked to lot record {1}: the inspection and non-conformance checks cannot be run."
+		).format(BATCH_LOT_FIELD, lot)
+	batches = lot_batches(lot)
+	if not batches:
+		return [], _(
+			"no stock Batch is linked to lot record {0} or below it: the inspection and non-conformance checks cannot be run."
+		).format(lot)
+	return batches, None
+
+
 def approvable_lot_batches(doc):
 	"""TASKS-390 (decision 335): the Batches the two approval checks read (`lot_batches`), failing CLOSED. A
 	certificate that names a lot record is refused, with its own message, when the site's `Batch` has no
 	`custom_batch_amb` field (no Batch can name a lot there), or when no Batch is linked to the record or to any record
 	below it: in both cases the Rejected-inspection and open-Non-Conformance checks could not be run, and an empty
 	answer would pass them. Every role. A certificate that names no lot releases no lot and reads no Batch (as
-	before)."""
-	lot = doc.get("batch_reference")
-	if not lot:
-		return []
-	if not frappe.get_meta("Batch").has_field(BATCH_LOT_FIELD):
-		_refuse(
-			doc,
-			_(
-				"on this site Batch has no field {0}, so no stock Batch can be linked to lot record {1}: the inspection and non-conformance checks cannot be run."
-			).format(BATCH_LOT_FIELD, lot),
-		)
-	batches = lot_batches(lot)
-	if not batches:
-		_refuse(
-			doc,
-			_(
-				"no stock Batch is linked to lot record {0} or below it: the inspection and non-conformance checks cannot be run."
-			).format(lot),
-		)
+	before). The reason is `lot_batches_or_reason`'s (TASKS-438 item E.2)."""
+	batches, reason = lot_batches_or_reason(doc)
+	if reason:
+		_refuse(doc, reason)
 	return batches
 
 
@@ -1504,11 +1510,35 @@ def refuse_grade_marks_that_differ(doc):
 		)
 
 
+def refusal(doc, reason):
+	"""The whole sentence of an approval that is refused for `reason` (what `_refuse` throws)."""
+	return _("{0} {1} cannot be approved: {2}").format(_(doc.doctype), doc.name or "", reason)
+
+
 def _refuse(doc, reason):
-	frappe.throw(
-		_("{0} {1} cannot be approved: {2}").format(_(doc.doctype), doc.name or "", reason),
-		title=_("Approval refused"),
+	frappe.throw(refusal(doc, reason), title=_("Approval refused"))
+
+
+def no_filler_reason(doc):
+	"""TASKS-438 item E.2 (decision 525): the reason the approval is refused when no filler is recorded on the
+	certificate (`filled_by` empty), else None. Read by the approval (`refuse_unless_approvable`) and by its preview
+	(`approval_refused_for`): one text."""
+	if doc.get("filled_by"):
+		return None
+	return _(
+		"it is not recorded who entered its results (it was filled before this was recorded), so the approver cannot be told apart from that person. A person other than the approver must re-enter or confirm a result: the save in which a result changes records who made it (a save that changes nothing records no one), and that person cannot approve it. Then another person approves."
 	)
+
+
+def approval_refused_for(doc):
+	"""TASKS-438 item E.2 (decision 525), for the preview of the final approval (`api.release_preview.approval`):
+	the server's own sentence when the approval of the STORED certificate would be refused, whoever approves,
+	because no filler is recorded on it (`no_filler_reason`) or because no stock Batch is linked to its lot record
+	or below it (`lot_batches_or_reason`), in the order the approval asks them; else None. The other refusals of
+	`refuse_unless_approvable` are not judged here (they depend on who approves, or are shown by the preview in
+	their own way: a Held row)."""
+	reason = no_filler_reason(doc) or lot_batches_or_reason(doc)[1]
+	return refusal(doc, reason) if reason else None
 
 
 def refuse_unless_approvable(doc):
@@ -1534,13 +1564,9 @@ def refuse_unless_approvable(doc):
 				doc.get("overall_result") or _("empty")
 			),
 		)
-	if not doc.get("filled_by"):
-		_refuse(
-			doc,
-			_(
-				"it is not recorded who entered its results (it was filled before this was recorded), so the approver cannot be told apart from that person. A person other than the approver must re-enter or confirm a result: the save in which a result changes records who made it (a save that changes nothing records no one), and that person cannot approve it. Then another person approves."
-			),
-		)
+	unrecorded = no_filler_reason(doc)
+	if unrecorded:
+		_refuse(doc, unrecorded)
 	if doc.get("filled_by") == frappe.session.user:
 		_refuse(
 			doc,

@@ -199,6 +199,8 @@ def _lot_preview(function, *args, **kwargs):
 
 
 NO_LOT = {"available": True, "preview": {}, "refused": None}
+# TASKS-438 item E.2: who refuses the final approval in its preview (`approval`'s `refused_by`)
+REFUSED_BY_CERTIFICATE, REFUSED_BY_LOT_APP = "certificate", "lot app"
 
 
 def _answer(doc, lot, asked):
@@ -270,18 +272,28 @@ def approval(doctype, name):
 
 	`becomes` is None ("nothing") when no lot is named, when a row is Held (the approval is refused, decision 432)
 	or when the certificate's result maps to no lot status; the lot app is then not asked. With a lot app that has
-	no preview (`available` false), `by_result` says what this certificate's result alone maps to."""
+	no preview (`available` false), `by_result` says what this certificate's result alone maps to.
+
+	TASKS-438 item E.2 (decision 525): when the approval would be refused whoever approves, because no filler is
+	recorded on the certificate or no stock Batch is linked to its lot record or below it, `refused` is the server's
+	own sentence (`certificate_rules.approval_refused_for`, the function the approval's refusals read their text
+	from) and `refused_by` is "certificate"; the lot app is then not asked. A refusal of the lot app's preview has
+	`refused_by` "lot app". The forms then show the sentence and Close only (decision 492)."""
 	doc = _certificate(doctype, name)
 	lot = doc.get("batch_reference")
 	result = doc.get("overall_result")
 	held = rules.held_rows(doc)
 	mapped = rules.RESULT_TO_LOT_STATUS.get(result)
 	asked = NO_LOT
-	if lot and not held and mapped:
+	refused = rules.approval_refused_for(doc)
+	if refused:
+		asked = {"available": True, "preview": {}, "refused": refused}
+	elif lot and not held and mapped:
 		others = rules.standing_certificates(lot, doc.doctype, doc.name)
 		asked = _lot_preview(PREVIEW_APPROVAL, doc.doctype, doc.name, lot, result, others=others)
 	answer = _answer(doc, lot, asked)
 	answer.update(
+		refused_by=(REFUSED_BY_CERTIFICATE if refused else REFUSED_BY_LOT_APP) if answer["refused"] else None,
 		product=doc.get("product_item") or None,
 		product_name=product_name(doc),
 		lot_items=(rules.lot_items(lot) or []) if lot else [],

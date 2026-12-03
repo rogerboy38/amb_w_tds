@@ -667,6 +667,12 @@ function approval_lines(doctype, name, preview) {
     } else {
         lines.push(__('Product: {0}', [esc(preview.product || __('none'))]));
     }
+    if (preview.refused && preview.refused_by === 'certificate') {
+        // TASKS-438 item E.2 (decision 525): the server's own sentence (no filler recorded, or no stock Batch linked
+        // to the lot record or below it); the approval is refused whoever approves, so nothing of the lot is shown
+        lines.push(esc(preview.refused));
+        return lines;
+    }
     const held = preview.held_rows || [];
     const items = preview.lot_items || [];
     if (!preview.lot) {
