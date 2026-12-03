@@ -7,6 +7,7 @@ frappe.ui.form.on('COA AMB2', {
         apply_coa_filters(frm);
         show_coa_indicators(frm);
         show_lot_hold_line(frm);  // TASKS-414 Part B.2 (decision 401)
+        show_receipt_comment(frm);  // TASKS-428 item F.6
         hide_rename_and_delete_when_approved(frm);  // TASKS-425 item G.4 (decision 448)
         
         // ============================================================
@@ -305,8 +306,12 @@ function apply_coa_filters(frm) {
     });
     
     // Filter batches: one picker shared with COA AMB (amb_w_tds.amb_w_tds.api.batch_picker)
+    // TASKS-428 item F.2: the specification goes with the search; the server decides from its type (Receipt: Containers)
     frm.set_query('batch_reference', function() {
-        return { query: 'amb_w_tds.amb_w_tds.api.batch_picker.search_batches' };
+        return {
+            query: 'amb_w_tds.amb_w_tds.api.batch_picker.search_batches',
+            filters: { linked_tds: frm.doc.linked_tds || '' },
+        };
     });
 }
 
@@ -470,6 +475,26 @@ function show_lot_hold_line(frm) {
     });
 }
 
+// TASKS-428 item F.6 (decisions 474, 476): a certificate on a specification of type Receipt (AFRP-051) says plainly, in
+// a permanent line, that it does not release the lot. The type is decided by the server
+// (`amb_w_tds.receipt.form_specification_type`: "Receipt" only for the exact word), asked once per refresh.
+function show_receipt_comment(frm) {
+    if (!frm.doc.linked_tds) return;
+    frappe.call({
+        method: "amb_w_tds.receipt.form_specification_type",
+        args: { specification: frm.doc.linked_tds },
+        quiet: true,
+        callback: (r) => {
+            if (!r || r.message !== "Receipt") return;
+            frm.dashboard.add_comment(
+                __("This is a Receipt certificate (AFRP-051): it releases or rejects only the Container's move out of Powder Receiving. It does not release the lot and sets no quality status. Accepted = OK, Rejected = Not OK."),
+                "blue",
+                true
+            );
+        },
+    });
+}
+
 // ============================================================
 // TASKS-425 item D (decisions 442, 446): a warning with a mandatory reason before a release is withdrawn
 // ============================================================
@@ -534,6 +559,14 @@ function withdrawal_lines(doctype, name, action, preview) {
     // (`certificate_rules.withdrawal_effect`): "takes the release away" only when this certificate released it
     const lines = [__('"{0}" on {1} {2}: {3}.', [__(action), __(doctype), esc(name), esc(preview.effect)])];
     const records = preview.records || [];
+    if (preview.receipt) {
+        // TASKS-428 item F.6: a Receipt certificate set no lot status; the effect above speaks of the Container
+        lines.push(__('This is a Receipt certificate: it set no lot status, so no lot record changes. A reason is still required.'));
+        if (!preview_refuses(preview)) {
+            lines.push(__('Give the reason. It is kept on the certificate.'));
+        }
+        return lines;
+    }
     if (!preview.lot) {
         lines.push(__('This certificate names no lot record: no lot record changes. A reason is still required.'));
     } else if (preview.refused) {
@@ -664,6 +697,16 @@ function approval_lines(doctype, name, preview) {
     }
     const held = preview.held_rows || [];
     const items = preview.lot_items || [];
+    if (preview.receipt) {
+        // TASKS-428 item F.6: a Receipt certificate sets no lot status; the server says what it does to the Container
+        lines.push(__('Container: {0}', [esc(preview.lot || __('none'))]));
+        if (held.length) {
+            lines.push(__('Nothing changes on Container {0}: these rows are graded Held: {1}. The approval is refused while a row is Held.', [esc(preview.lot || ''), held.map(esc).join(', ')]));
+        } else if (preview.effect) {
+            lines.push(esc(preview.effect));
+        }
+        return lines;
+    }
     if (!preview.lot) {
         lines.push(__('Lot: none. This certificate names no lot record.'));
         lines.push(__('No lot record changes.'));

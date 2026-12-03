@@ -334,3 +334,12 @@ def make_receipt_certificate(lot_doc):
 	certificate.linked_tds = specification.get("name")
 	certificate.insert()
 	return {"doctype": certificate.doctype, "name": certificate.name}
+
+
+@frappe.whitelist()
+def form_specification_type(specification):
+	"""TASKS-428 item F.6, for the COA AMB2 form: "Receipt" or "Analysis" for the specification it names
+	(`specification_type`), so that a Receipt certificate says that it does not release the lot. The caller needs read
+	on COA AMB2."""
+	frappe.has_permission(RECEIPT_CERTIFICATE, "read", throw=True)
+	return specification_type(specification)

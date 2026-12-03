@@ -74,6 +74,11 @@ class TestBothFormsUseIt(unittest.TestCase):
 		for dt in ("coa_amb", "coa_amb2"):
 			block = self.block(dt)
 			self.assertIn(QUERY, block, dt)
+			if dt == "coa_amb2":
+				# TASKS-428 item F.2: COA AMB2 sends its specification's name, nothing else; the terms stay on the server
+				passed = "filters: { linked_tds: frm.doc.linked_tds || '' },"
+				self.assertEqual(block.count(passed), 1)
+				block = block.replace(passed, "")
 			for word in ("filters", "docstatus", "item_to_manufacture", "product_item"):
 				self.assertNotIn(word, block, f"{dt} carries its own '{word}'")
 
