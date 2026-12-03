@@ -1201,6 +1201,41 @@ def refuse_discard(doc):
 	)
 
 
+# TASKS-440 item H.1 (decision 534): after a Discard the certificate's state is "Cancelled", with one Comment.
+# WHERE: `on_discard` of both controllers (`ApprovedLock`). Frappe 16.17.5 `Document.discard` runs it by `run_method`
+# right after its only write (`db_set("docstatus", 2)`), on every path that discards (the form's
+# `frappe.desk.form.save.discard`, `run_doc_method("discard")`): it is the framework's own "after Discard" event (a
+# Server Script calls it "After Discard"), and ERPNext uses it the same way (`WorkOrder.on_discard` sets its status
+# to Cancelled). `before_discard` would write before the framework knows the discard goes through; nothing else runs.
+# ONLY FROM DRAFT: `refuse_discard` (decision 528) refuses every stored state but Draft before the framework writes,
+# and a refusal stops `discard` before `db_set` and before this event. The write here repeats that condition anyway
+# (stored state Draft, docstatus 2): a row that is not such a discarded Draft is not written and gets no Comment.
+# HOW IT WRITES, as the install's state patch (`patches/t438_certificate_states.py`): the state column only, by one SQL
+# UPDATE; `modified` and every other column are left as the framework's discard left them; no save, no validation,
+# no Version. Only when that UPDATE changed the row (the cursor's `rowcount`), ONE Comment (type Info), by the
+# framework's `add_comment` (inserted without a permission check, as every Comment of this module; an insert writes no
+# Version: `Document.save_version` returns for a document with nothing before it). The Comment is stored in the
+# language of the user who discards (as the withdrawal's Comment, `keep_withdrawal_reason`): a timeline shows a
+# Comment's stored text, untranslated.
+DISCARD_COMMENT = "Discarded from Draft; state set to Cancelled."
+DISCARDED_STATE = "Cancelled"
+
+
+def cancel_after_discard(doc):
+	"""`on_discard` of both certificates (`ApprovedLock`): the discarded Draft's state becomes Cancelled (above).
+	-> True when it was written."""
+	field = STATE_FIELD[doc.doctype]
+	frappe.db.sql(
+		f"update `tab{doc.doctype}` set `{field}` = %s where name = %s and docstatus = 2 and `{field}` = %s",
+		(DISCARDED_STATE, doc.name, DRAFT),
+	)
+	if frappe.db._cursor.rowcount != 1:
+		return False
+	doc.set(field, DISCARDED_STATE)
+	doc.add_comment("Info", _(DISCARD_COMMENT))
+	return True
+
+
 def lot_records(lot):
 	"""TASKS-387 (decision 323): the lot record and every record below it, read level by level through
 	`parent_batch_amb` (at most `LOT_LEVELS_BELOW` levels below; a record met twice is not read again, so a loop in

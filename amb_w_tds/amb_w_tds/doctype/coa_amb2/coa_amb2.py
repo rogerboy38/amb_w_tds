@@ -243,6 +243,12 @@ class ApprovedLock:
         what the caller sent)."""
         certificate_rules.refuse_discard(self)
 
+    def on_discard(self):
+        """TASKS-440 item H.1 (decision 534): the event the framework runs right after its Discard write. A
+        certificate discarded from Draft (the only one `before_discard` lets through) gets the state Cancelled, by a
+        column write with one Comment (`certificate_rules.cancel_after_discard`)."""
+        certificate_rules.cancel_after_discard(self)
+
 
 class COAAMB2(ApprovedLock, Document):
     """
