@@ -230,9 +230,22 @@ doc_events = {
     # custom=1 DocType so override_doctype_class is silently ignored; doc_events is the working hook.
     "TDS Product Specification": {
         # Review of TASKS-433 (second read), finding 1: it carries `Customer Item` by this app's Custom Field
-        "before_validate": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
-        "before_update_after_submit": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
-        "before_cancel": ["amb_w_tds.certificate_rows.refuse_taking_rows"],
+        # Review of TASKS-428, finding 3: while any certificate names the specification, its type does not change
+        # (at every event that writes it; `before_validate` runs even under `flags.ignore_validate`), nor does a
+        # merge point its certificates at a specification of the other type
+        "before_validate": [
+            "amb_w_tds.certificate_rows.refuse_taking_rows",
+            "amb_w_tds.receipt.refuse_type_change_while_used",
+        ],
+        "before_update_after_submit": [
+            "amb_w_tds.certificate_rows.refuse_taking_rows",
+            "amb_w_tds.receipt.refuse_type_change_while_used",
+        ],
+        "before_cancel": [
+            "amb_w_tds.certificate_rows.refuse_taking_rows",
+            "amb_w_tds.receipt.refuse_type_change_while_used",
+        ],
+        "before_rename": ["amb_w_tds.receipt.refuse_merge_into_another_type"],
         "validate": [
             "amb_w_tds.overrides.tds_product_specification.derive_form",
             # TASKS-422 item E: a grade row has no numeric limits and no formula

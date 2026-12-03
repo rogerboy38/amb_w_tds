@@ -61,6 +61,96 @@ def refuse_receipt_rows_that_are_not_grade_rows(doc, method=None):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# Review of TASKS-428, finding 3: a specification that certificates use keeps its type
+# ---------------------------------------------------------------------------------------------------------------
+# Every reader of the type reads it from the specification when it is needed (`specification_types`): the level
+# rule, `standing_certificates`, `write_lot`, `receipt_states`, the previews and the warehouse app's gates. So the
+# type is frozen at the specification: while ANY certificate (COA AMB or COA AMB2, any docstatus) names it in
+# `linked_tds`, its type does not change. Asked as the stored type (`specification_type`, so an empty or NULL type,
+# or a specification not yet stored, is Analysis) against the type the save would store; when they are the same
+# nothing more is read. Hooked where the specification's other rules are (`certificate_rows.refuse_taking_rows`):
+# `before_validate` (desk save, submit, insert, `frappe.client.set_value`, Data Import: every `save()`, and it runs
+# even under `flags.ignore_validate`), `before_update_after_submit` and `before_cancel` (the framework writes the
+# whole document at both, `validate` does not run there); and `before_rename` for a merge.
+# On the certificate's side nothing more is needed: `linked_tds` is one of `certificate_rules.IDENTITY_FIELDS`, so in
+# Approved the lock refuses its change and before that a change is filling (the changer may not approve), and the
+# level rule judges the new specification's type (`LEVEL_JUDGED_FIELDS`). An amendment of a specification is a new
+# name: no certificate follows it (`linked_tds` keeps naming the cancelled original, whose type no save can change),
+# so an amendment may take either type.
+TO_RECEIPT_SENTENCE = "Specification {0} cannot change from type Analysis to type Receipt: certificates use it ({1} in all, among them {2} {3}), and each would change what it certifies. Make a new specification of type Receipt instead."
+TO_ANALYSIS_SENTENCE = "Specification {0} cannot change from type Receipt to type Analysis: certificates use it ({1} in all, among them {2} {3}), and each would change what it certifies. Make a new specification of type Analysis instead."
+MERGE_SENTENCE = "Specification {0} cannot be merged into specification {1}, which is of another type: certificates use {0} ({2} in all, among them {3} {4}), and each would change what it certifies."
+
+
+def certificates_using(spec_name):
+	"""-> (how many certificates name the specification in `linked_tds`, the newest of them as (DocType, name), or
+	None): COA AMB and COA AMB2, any docstatus, without permissions; matched as the database compares names. One
+	read per certificate DocType."""
+	found = []
+	for doctype in sorted(rules.STATE_FIELD):
+		found.extend(
+			(cstr(row.get("creation")), doctype, row.get("name"))
+			for row in frappe.get_all(
+				doctype,
+				filters={"linked_tds": spec_name},
+				fields=["name", "creation"],
+				order_by="creation desc",
+			)
+		)
+	if not found:
+		return 0, None
+	_created, doctype, name = max(found)
+	return len(found), (doctype, name)
+
+
+def _type_of(value):
+	return RECEIPT if cstr(value) == RECEIPT else ANALYSIS
+
+
+def refuse_type_change_while_used(doc, method=None, *args, **kwargs):
+	"""Review of TASKS-428, finding 3, doc_event of the specification at `before_validate`,
+	`before_update_after_submit` and `before_cancel`: a save that would change the specification's type (as every
+	reader reads it: "Receipt" only for the exact word) is refused while any certificate names the specification,
+	in one sentence that says how many and names the newest. A specification with no certificate may change type.
+	Nothing is judged on a site whose specifications have no type field."""
+	if not doc.get("name") or not frappe.get_meta(rules.SPECIFICATION_DOCTYPE).has_field(
+		SPECIFICATION_TYPE_FIELD
+	):
+		return  # without the field no type is stored, whatever the caller sends: everything reads Analysis
+	stored = specification_type(doc.name)
+	wanted = _type_of(doc.get(SPECIFICATION_TYPE_FIELD))
+	if stored == wanted:
+		return
+	count, newest = certificates_using(doc.name)
+	if not count:
+		return
+	frappe.throw(
+		(_(TO_RECEIPT_SENTENCE) if wanted == RECEIPT else _(TO_ANALYSIS_SENTENCE)).format(
+			doc.name, count, _(newest[0]), newest[1]
+		),
+		title=_("Specification in use"),
+	)
+
+
+def refuse_merge_into_another_type(doc, method=None, old=None, new=None, merge=False, *args, **kwargs):
+	"""Review of TASKS-428, finding 3, doc_event of the specification at `before_rename`: a merge points every
+	certificate of `old` at `new`, so they would read `new`'s type. Refused when the two types differ and a
+	certificate names `old`. A plain rename keeps the type (the certificates follow the new name)."""
+	if not merge or not old or not new:
+		return
+	types = rules.specification_types([old, new])
+	if types.get(cstr(old)) == types.get(cstr(new)):
+		return
+	count, newest = certificates_using(old)
+	if not count:
+		return
+	frappe.throw(
+		_(MERGE_SENTENCE).format(old, new, count, _(newest[0]), newest[1]),
+		title=_("Specification in use"),
+	)
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # TASKS-428 item F.2: the Receipt certificate
 # ---------------------------------------------------------------------------------------------------------------
 # A COA AMB2 whose specification is of type Receipt. It names ONE Container (a level 3 lot record) of cuñetes, carries
