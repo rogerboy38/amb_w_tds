@@ -90,8 +90,9 @@ class TestFieldOrderRecord(unittest.TestCase):
 		self.recs = {r["name"]: r for r in _records()}
 		self.rec = self.recs[FIELD_ORDER]
 
-	def test_it_is_the_only_field_order_record_and_the_file_still_has_329_records(self):
-		self.assertEqual(len(_records()), 329)
+	def test_it_is_the_only_sales_invoice_field_order_record_and_the_file_has_327_records(self):
+		# 329 until TASKS-447 (decision 575) took out the two certificates' field-order setters
+		self.assertEqual(len(_records()), 327)
 		self.assertEqual([r["name"] for r in _records()].count(FIELD_ORDER), 1)
 
 	def test_value_is_273_unique_strings(self):
