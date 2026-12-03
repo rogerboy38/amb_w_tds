@@ -6,7 +6,9 @@ docstatus-0 document. It runs `before_discard` and `on_discard` and nothing else
 lock, the mandatory reason and the withdrawal of the lot's release were all passed by.
 
 The rule (`certificate_rules.refuse_discard`, called by `ApprovedLock.before_discard` of both certificates), judged on
-the STORED state: refused in Approved and in the two states of the approval chain; a Draft is discarded as before."""
+the STORED state. TASKS-438 item E.5 (decision 528) narrowed it: a Discard is refused unless the stored state is
+Draft, with one sentence (before: refused in Approved and in the two states of the approval chain only; "Saved",
+"Auto Approved" and no state were discarded). The tests of the old texts are changed to the new sentence."""
 
 import csv
 import inspect
@@ -26,7 +28,16 @@ from amb_w_tds.amb_w_tds.doctype.coa_amb2 import coa_amb2 as amb2
 PKG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLASSES = {"COA AMB": amb.COAAMB, "COA AMB2": amb2.COAAMB2}
 REFUSED_CHAIN = ("Validated", "Pending Supervisor")
-DISCARDED_AS_BEFORE = ("Draft", None, "", "Saved", "Auto Approved")
+DISCARDED_AS_BEFORE = ("Draft",)
+# TASKS-438 item E.5 (decision 528): every other stored state at docstatus 0 is refused too
+REFUSED_NOW = ("Saved", "Auto Approved", "Certificate Shared", "Cancelled", None, "")
+
+
+def sentence(doctype, state):
+	return (
+		f"{doctype} COA-1 cannot be discarded: its stored state is {state or 'empty'}, and only a certificate in "
+		"Draft can be discarded."
+	)
 
 
 def _throw(msg, *args, **kwargs):
@@ -77,11 +88,7 @@ class TestTheFrameworksDiscard(unittest.TestCase):
 		for doctype in CLASSES:
 			with self.subTest(doctype=doctype):
 				refusal, writes, _db = discard(doctype, "Approved")
-				self.assertEqual(
-					refusal,
-					f"{doctype} COA-1 is Approved: it cannot be discarded. A Quality Manager must Reject it to "
-					"Draft first, with a reason.",
-				)
+				self.assertEqual(refusal, sentence(doctype, "Approved"))
 				self.assertEqual(writes, [], "nothing is written")
 
 	def test_the_stored_state_is_judged_not_the_one_the_caller_sent(self):
@@ -103,12 +110,16 @@ class TestTheFrameworksDiscard(unittest.TestCase):
 			for state in REFUSED_CHAIN:
 				with self.subTest(doctype=doctype, state=state):
 					refusal, writes, _db = discard(doctype, state)
-					self.assertEqual(
-						refusal,
-						f"{doctype} COA-1 is {state}: it cannot be discarded while it is in the approval chain. "
-						"Take it back to Draft by its workflow first (from Pending Supervisor: Return for correction; "
-						"a Validated certificate goes on to Pending Supervisor first).",
-					)
+					self.assertEqual(refusal, sentence(doctype, state))
+					self.assertEqual(writes, [])
+
+	def test_every_other_state_and_no_state_is_refused_now(self):
+		"""TASKS-438 item E.5 (decision 528): before, these were discarded."""
+		for doctype in CLASSES:
+			for state in REFUSED_NOW:
+				with self.subTest(doctype=doctype, state=state):
+					refusal, writes, _db = discard(doctype, state)
+					self.assertEqual(refusal, sentence(doctype, state))
 					self.assertEqual(writes, [])
 
 	def test_a_draft_is_discarded_as_before(self):
@@ -126,20 +137,24 @@ class TestTheFrameworksDiscard(unittest.TestCase):
 			self.assertIsNone(discard(doctype, "Approved", stored=False)[0])
 			self.assertIsNone(discard(doctype, "Approved", stored_docstatus=1)[0])
 
-	def test_the_rule_lists_every_draft_state_of_the_two_workflows(self):
-		"""Every docstatus-0 state of the two certificate workflows is either refused or named as discarded as
-		before: a state added to a workflow later must be placed."""
+	def test_every_draft_state_of_the_two_workflows_but_draft_is_refused(self):
+		"""Every docstatus-0 state of the two certificate workflows, a state added later included: only Draft is
+		discarded."""
 		import json
 
 		with open(os.path.join(PKG, "fixtures", "workflow.json"), encoding="utf-8") as f:
 			workflows = [w for w in json.load(f) if w.get("document_type") in CLASSES]
 		self.assertEqual(len(workflows), 2)
-		self.assertEqual(rules.DISCARD_REFUSED_CHAIN_STATES, REFUSED_CHAIN)
-		placed = {rules.APPROVED, *REFUSED_CHAIN, *DISCARDED_AS_BEFORE}
 		for workflow in workflows:
-			drafts = {s["state"] for s in workflow["states"] if int(s["doc_status"]) == 0}
-			self.assertEqual(drafts - placed, set(), workflow["document_type"])
-			self.assertIn(rules.APPROVED, drafts)
+			doctype = workflow["document_type"]
+			for state in {s["state"] for s in workflow["states"]}:
+				with self.subTest(doctype=doctype, state=state):
+					refusal, writes, _db = discard(doctype, state)
+					if state == rules.DRAFT:
+						self.assertEqual((refusal, len(writes)), (None, 1))
+					else:
+						self.assertEqual(refusal, sentence(doctype, state))
+						self.assertEqual(writes, [])
 
 
 class TestHowTheFrameworkCallsIt(unittest.TestCase):
@@ -175,7 +190,14 @@ class TestSpanishByTranslation(unittest.TestCase):
 		with open(os.path.join(PKG, "translations", "es.csv"), encoding="utf8", newline="") as f:
 			spanish = {r[0]: r[1] for r in csv.reader(f) if r}
 		texts = re.findall(r'_\(\s*"((?:[^"\\]|\\.)*)"\s*\)', inspect.getsource(rules.refuse_discard))
-		self.assertEqual(len(texts), 4)
+		self.assertEqual(
+			texts,
+			[
+				"{0} {1} cannot be discarded: its stored state is {2}, and only a certificate in Draft can be discarded.",
+				"empty",
+				"Discard refused",
+			],
+		)
 		for text in texts:
 			self.assertTrue(spanish.get(text), text)
 			self.assertEqual(

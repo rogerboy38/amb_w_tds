@@ -1169,35 +1169,36 @@ def refuse_draft_in_submitted_state(doc):
 # `before_validate`, no `validate`, no `on_update`, no cancel hook. An Approved certificate is at docstatus 0 on both
 # types, so without a refusal here anyone with write could discard it: no reason, the lot's release not withdrawn,
 # the Approved lock not asked, and the certificate then deletable.
-# THE RULE: a Discard is refused while the STORED certificate, at docstatus 0, is Approved (a release is at stake) or
-# in a state of the approval chain (a Review or Quality's approval is at stake; the workflow's own way back to Draft
-# is role-checked, the Discard is not). In any other stored state (Draft, no state, and the two states no
-# transition enters) the Discard is the framework's way to drop a draft and passes.
-DISCARD_REFUSED_CHAIN_STATES = ("Validated", "Pending Supervisor")
+# THE RULE (TASKS-438 item E.5, decision 528): a Discard is refused unless the STORED certificate, at docstatus 0, is
+# in Draft. Every other stored state at docstatus 0 is refused with one sentence: Approved (a release is at stake),
+# the states of the approval chain (a Review or Quality's approval is at stake; the workflow's own way back to Draft
+# is role-checked, the Discard is not), a state the workflow gives docstatus 1 or 2 (prod's "Certificate Shared" at
+# docstatus 0, discarded in the TASKS-437 run and left docstatus 2 still marked shared), the two states no transition
+# enters, and no state at all (the install's patch, TASKS-438 item E.1, gives every draft one). A row that is not a
+# stored draft is left to the framework, which refuses to discard it.
+#
+# WHERE: `before_discard` of both controllers (`ApprovedLock`). Frappe 16.17.5 runs it by `run_method` inside
+# `Document.discard` before its only write (`db_set("docstatus", 2)`), on every path: the form's
+# `frappe.desk.form.save.discard` and `run_doc_method("discard")` (whitelisted) call that same method, and
+# `run_method` has no flag that skips the controller's method. The state is read from the database, not from the
+# document the caller sent.
 
 
 def refuse_discard(doc):
-	"""`before_discard` of both certificates (`ApprovedLock`). The state is read from the database: the framework's
-	whitelisted `discard` can be run on a document as the caller sent it."""
+	"""`before_discard` of both certificates (`ApprovedLock`): refused unless the stored state is Draft (above)."""
 	field = STATE_FIELD[doc.doctype]
 	stored = frappe.db.get_value(doc.doctype, doc.name, [field, "docstatus"], as_dict=True)
 	if not stored or cint(stored.get("docstatus")) != 0:
 		return  # no stored draft: the framework's own refusals speak
 	state = stored.get(field)
-	if state == APPROVED:
-		frappe.throw(
-			_(
-				"{0} {1} is Approved: it cannot be discarded. A Quality Manager must Reject it to Draft first, with a reason."
-			).format(_(doc.doctype), doc.name or ""),
-			title=_("Approved certificate"),
-		)
-	if state in DISCARD_REFUSED_CHAIN_STATES:
-		frappe.throw(
-			_(
-				"{0} {1} is {2}: it cannot be discarded while it is in the approval chain. Take it back to Draft by its workflow first (from Pending Supervisor: Return for correction; a Validated certificate goes on to Pending Supervisor first)."
-			).format(_(doc.doctype), doc.name or "", _(state)),
-			title=_("Certificate in review"),
-		)
+	if state == DRAFT:
+		return
+	frappe.throw(
+		_(
+			"{0} {1} cannot be discarded: its stored state is {2}, and only a certificate in Draft can be discarded."
+		).format(_(doc.doctype), doc.name or "", _(state) if state else _("empty")),
+		title=_("Discard refused"),
+	)
 
 
 def lot_records(lot):
@@ -1916,23 +1917,81 @@ def withdrawal_reason(doc):
 	return clean_reason((_WITHDRAWAL_REASONS.get() or {}).get((doc.doctype, doc.name)))
 
 
+# TASKS-438 item E.5 (decision 528): the texts of a withdrawal say what really happens to the lot record. "It takes the
+# release away" is said only when THIS certificate released that record, as the lot app recorded it on the record
+# (amb_w_spc `lot_quality`: the record's `released_by_doctype` / `released_by` name this certificate, its
+# `certificate_status` is Passed, and its `status_source` is "Own certificate", or "Hold action" when a hand hold
+# lies over that release: the hold keeps those fields). When the record's status comes from this certificate but is
+# no release (Failed, or Hold by a Partial result), the text names that status. When the record does not name this
+# certificate (the certificates shared before the release was recorded, TASKS-437 shapes (b) and (f)), the record's
+# status does not change and the text says so. On a site whose lot records lack those fields nothing was recorded:
+# the certificate released nothing there.
+LOT_RELEASE_FIELDS = ("status_source", "released_by_doctype", "released_by", "certificate_status")
+OWN_CERTIFICATE, HOLD_ACTION, RELEASED_STATUS = "Own certificate", "Hold action", "Passed"
+RELEASED, DECIDED = "released", "decided"
+
+
+def what_it_gave(doc, lot):
+	"""-> (RELEASED, status) when this certificate released lot record `lot` (above); (DECIDED, status) when the
+	record's status comes from this certificate and is no release; (None, None) otherwise. Reads the record as it is
+	stored now (before the withdrawal writes it). Writes nothing."""
+	if not lot or not all(frappe.get_meta(LOT_DOCTYPE).has_field(f) for f in LOT_RELEASE_FIELDS):
+		return None, None
+	record = frappe.db.get_value(LOT_DOCTYPE, lot, list(LOT_RELEASE_FIELDS), as_dict=True)
+	if not record or (record.get("released_by_doctype"), record.get("released_by")) != (
+		doc.doctype,
+		doc.name,
+	):
+		return None, None
+	status = record.get("certificate_status")
+	if status == RELEASED_STATUS and record.get("status_source") in (OWN_CERTIFICATE, HOLD_ACTION):
+		return RELEASED, status
+	return DECIDED, status
+
+
+def withdrawal_effect(doc, lot, done=False):
+	"""What the withdrawal of this certificate does to its lot record, as a sentence part: before the action (the
+	refusal without a reason, the form's dialog), or, with `done`, as it was done (the Comment that keeps the reason;
+	written before the lot app writes, so the record is read as the withdrawal found it)."""
+	if not lot:
+		if done:
+			return _(
+				"the approval was withdrawn; the certificate names no lot record, so no lot record changed"
+			)
+		return _(
+			"it withdraws the approval of a certificate that names no lot record (no lot record changes)"
+		)
+	gave, status = what_it_gave(doc, lot)
+	if gave == RELEASED:
+		if done:
+			return _("the release was taken away from lot record {0}").format(lot)
+		return _("it takes the release away from lot record {0}").format(lot)
+	if gave == DECIDED:
+		if done:
+			return _(
+				"this certificate had not released lot record {0}; the status {1} the record had from this certificate was taken away"
+			).format(lot, _(status or "Pending"))
+		return _(
+			"this certificate did not release lot record {0}; it takes away the status {1} the record has from this certificate"
+		).format(lot, _(status or "Pending"))
+	if done:
+		return _("this certificate had not released lot record {0}; the lot's status did not change").format(
+			lot
+		)
+	return _("this certificate did not release lot record {0}; the lot's status does not change").format(lot)
+
+
 def refuse_withdrawal_without_reason(doc, lot):
 	"""Decision 446: the save (or cancel) that takes a release away is refused without a reason, for every role and
 	on every path; also when the certificate names no lot (`lot` empty: no lot record changes, and the message says
-	so). A reason longer than `WITHDRAWAL_REASON_MAX` is refused too, rather than cut. -> the reason."""
+	so). A reason longer than `WITHDRAWAL_REASON_MAX` is refused too, rather than cut. -> the reason. The message
+	says what the withdrawal does to the lot record (`withdrawal_effect`, TASKS-438 item E.5)."""
 	reason = withdrawal_reason(doc)
 	if not reason:
-		effect = (
-			_("it takes the release away from lot record {0}").format(lot)
-			if lot
-			else _(
-				"it withdraws the approval of a certificate that names no lot record (no lot record changes)"
-			)
-		)
 		frappe.throw(
 			_(
 				"{0} {1}: this action needs a reason, and none was given: {2}. Nothing was changed. Use the action on the certificate's form, which asks for the reason; from code or the API call {3} with a reason."
-			).format(_(doc.doctype), doc.name or "", effect, WITHDRAW_ENDPOINT),
+			).format(_(doc.doctype), doc.name or "", withdrawal_effect(doc, lot), WITHDRAW_ENDPOINT),
 			title=_("Reason required"),
 		)
 	if len(reason) > WITHDRAWAL_REASON_MAX:
@@ -1954,12 +2013,9 @@ def refuse_leaving_approved_without_reason(doc):
 
 
 def keep_withdrawal_reason(doc, reason, lot):
-	"""The reason, kept on the certificate: an Info Comment in its timeline, in the transaction of the withdrawal."""
-	effect = (
-		_("the release was taken away from lot record {0}").format(lot)
-		if lot
-		else _("the approval was withdrawn; the certificate names no lot record, so no lot record changed")
-	)
+	"""The reason, kept on the certificate: an Info Comment in its timeline, in the transaction of the withdrawal,
+	with what the withdrawal did to the lot record (`withdrawal_effect`, TASKS-438 item E.5)."""
+	effect = withdrawal_effect(doc, lot, done=True)
 	doc.add_comment(
 		"Info",
 		_("{0} {1}: {2}. Reason: {3}").format(

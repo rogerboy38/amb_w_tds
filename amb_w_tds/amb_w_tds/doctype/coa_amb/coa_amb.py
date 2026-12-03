@@ -165,7 +165,9 @@ class COAAMB(ApprovedLock, Document):
         # column on any site, so its write failed and the failure was logged. The method stays below, as the two
         # after-share steps do (decision 341); it returns with decision 299's task (the Item's last-certificate
         # fields).
-        frappe.msgprint(_("COA has been cancelled and batch status updated."), alert=True)
+        # TASKS-438 item E.5 (decision 528): the alert "COA has been cancelled and batch status updated." is gone: it
+        # was shown at every cancel, also when no lot record changed. What the cancel did to the lot is in the
+        # certificate's Comment (`certificate_rules.keep_withdrawal_reason`).
 
     def on_update_after_submit(self):
         """Actions after amending a submitted document"""

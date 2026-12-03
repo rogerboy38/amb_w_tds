@@ -119,9 +119,12 @@ def site(
 	batches=("B-1",),
 	given_reason=True,
 	roles=("Quality Manager",),
+	lot_record=None,
 ):
 	"""The session, the other certificates of the lot, and amb_w_spc's two functions as `frappe.get_attr` finds them.
-	The lot has one stock Batch (TASKS-390, decision 335: without one an approval is refused); none is rejected."""
+	The lot has one stock Batch (TASKS-390, decision 335: without one an approval is refused); none is rejected.
+	`lot_record` (TASKS-438 item E.5): the lot record's release fields as the lot app stored them (a dict), read by
+	`certificate_rules.what_it_gave`; without it the lot records of the site have no such fields."""
 	spc = (
 		spc
 		if spc is not None
@@ -155,11 +158,25 @@ def site(
 		session=frappe._dict(user="approver"),
 		throw=_throw,
 		msgprint=mock.Mock(),
-		get_meta=lambda dt: types.SimpleNamespace(has_field=lambda f: dt == "Batch"),
+		get_meta=lambda dt: types.SimpleNamespace(
+			has_field=lambda f: (
+				dt == "Batch"
+				or (dt == rules.LOT_DOCTYPE and lot_record is not None and f in rules.LOT_RELEASE_FIELDS)
+			)
+		),
 		get_all=get_all,
 		get_attr=get_attr,
 		get_installed_apps=lambda: list(installed),
-		db=types.SimpleNamespace(exists=lambda *a, **k: False, get_value=lambda *a, **k: None),
+		db=types.SimpleNamespace(
+			exists=lambda *a, **k: False,
+			get_value=lambda *a, **k: (
+				frappe._dict(lot_record)
+				if lot_record is not None
+				and a[:1] == (rules.LOT_DOCTYPE,)
+				and a[2:3] == (list(rules.LOT_RELEASE_FIELDS),)
+				else None
+			),
+		),
 		asked=asked,
 		approved=spc.get(APPROVED_PATH),
 		withdrawn=spc.get(WITHDRAWN_PATH),

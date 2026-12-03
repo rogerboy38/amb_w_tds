@@ -233,14 +233,22 @@ def _answer(doc, lot, asked):
 def withdrawal(doctype, name):
 	"""What taking this certificate's release away would do: the lot records that would change and what each would
 	become, from the lot app's `preview_withdrawal`, with the certificates that still stand for the lot as the real
-	withdrawal passes them. A certificate without a lot changes no lot record (`lot` None, no records). Read only."""
+	withdrawal passes them. A certificate without a lot changes no lot record (`lot` None, no records). Read only.
+
+	TASKS-438 item E.5 (decision 528): `effect` is what the withdrawal does to the lot record, in the server's own
+	words (`certificate_rules.withdrawal_effect`: "it takes the release away from lot record …" only when this
+	certificate released it), and `released` says whether it did."""
 	doc = _certificate(doctype, name)
 	lot = doc.get("batch_reference")
 	asked = NO_LOT
 	if lot:
 		standing = rules.standing_certificates(lot, doc.doctype, doc.name)
 		asked = _lot_preview(PREVIEW_WITHDRAWAL, doc.doctype, doc.name, lot, standing=standing)
-	return _answer(doc, lot, asked)
+	return dict(
+		_answer(doc, lot, asked),
+		effect=rules.withdrawal_effect(doc, lot),
+		released=rules.what_it_gave(doc, lot)[0] == rules.RELEASED,
+	)
 
 
 def approves(doc, action):
@@ -351,7 +359,7 @@ def withdraw(doctype, name, action=None, reason=None):
 			frappe.throw(escape_html(missing), frappe.PermissionError, title=_("Not permitted"))
 	if not rules.clean_reason(reason):
 		frappe.throw(
-			_("A reason is required to take the release of {0} {1} away.").format(_(doctype), name),
+			_("A reason is required to withdraw {0} {1}.").format(_(doctype), name),
 			title=_("Reason required"),
 		)
 	if not withdraws(doc, action):

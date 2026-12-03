@@ -56,6 +56,8 @@ def run(doc, steps, reason=None, **kw):
 	given = (
 		rules.withdrawal_reason_given(doc.doctype, doc.name, reason) if reason is not None else nullcontext()
 	)
+	# TASKS-438 item E.5: unless a test says otherwise, this certificate released its lot record
+	kw.setdefault("lot_record", released_by(doc))
 	with site(given_reason=False, **kw) as fake:
 		fake.utils = types.SimpleNamespace(escape_html=frappe.utils.escape_html)
 		try:
@@ -69,6 +71,16 @@ def run(doc, steps, reason=None, **kw):
 		except frappe.ValidationError as e:
 			return str(e), fake
 	return None, fake
+
+
+def released_by(doc):
+	"""The lot record's release fields when certificate `doc` released it (TASKS-438 item E.5)."""
+	return {
+		"status_source": "Own certificate",
+		"released_by_doctype": doc.doctype,
+		"released_by": doc.name,
+		"certificate_status": "Passed",
+	}
 
 
 SAVE = ("before_validate", "validate", "on_update")
@@ -415,6 +427,7 @@ class Endpoint:
 		# TASKS-426 item H.1: the Items of the site, code -> name (none, unless a test stores one)
 		self.items = {}
 		self.preview, self.lot_app, self.standing = preview, lot_app, list(standing)
+		self.gave = (rules.RELEASED, "Passed")
 
 	def preview_withdrawal(self, certificate_doctype, certificate, lot, standing=None):
 		self.asked.append((certificate_doctype, certificate, lot, standing))
@@ -466,6 +479,11 @@ class Endpoint:
 			mock.patch.object(rules, "standing_certificates", lambda lot, dt, name: list(self.standing)),
 			mock.patch("frappe.model.workflow.apply_workflow", self.apply_workflow),
 		]
+		# TASKS-438 item E.5: what the lot record says of this certificate (`what_it_gave`), unless a test says other
+		self.patches.append(
+			mock.patch.object(rules, "what_it_gave", lambda doc, lot: self.gave if lot else (None, None))
+		)
+		self.patches.append(mock.patch.object(rules, "_", lambda s: s))
 		for p in self.patches:
 			p.start()
 		return self
@@ -862,7 +880,9 @@ class FormBase:
 		return out
 
 	def withdrawal(self, **kw):
-		return {"kind": "withdrawal", "available": True, "refused": None, **PREVIEW, **kw}
+		# TASKS-438 item E.5: the server's words for what the action does to the lot record (`withdrawal_effect`)
+		effect = {"effect": "it takes the release away from lot record LOT-1", "released": True}
+		return {"kind": "withdrawal", "available": True, "refused": None, **PREVIEW, **effect, **kw}
 
 	def test_it_asks_the_server_what_the_chosen_action_does(self):
 		out = self.form({"kind": None})
@@ -886,7 +906,7 @@ class FormBase:
 		out = self.form(self.withdrawal())
 		self.assertEqual((out["resolved"], out["shown"], out["unfreeze"]), (False, True, 1))
 		(dialog,) = out["dialogs"]
-		self.assertEqual((dialog["title"], dialog["primary"]), ("Withdraw the release", "Reject"))
+		self.assertEqual((dialog["title"], dialog["primary"]), ("Withdraw the approval", "Reject"))
 		reason = dialog["fields"][1]
 		self.assertEqual(
 			(reason["fieldname"], reason["reqd"], reason["fieldtype"]), ("reason", 1, "Small Text")
@@ -898,7 +918,7 @@ class FormBase:
 		self.assertEqual(
 			out["lines"],
 			[
-				f'"Reject" on {self.DOCTYPE} COA-1 takes its release away from the lot.',
+				f'"Reject" on {self.DOCTYPE} COA-1: it takes the release away from lot record LOT-1.',
 				"Lot records that will change:",
 				"Lot record LOT-1 (level 1): Passed becomes Pending.",
 				"Lot record SUB-1 (level 2): Passed becomes Pending.",

@@ -543,7 +543,9 @@ function lot_status_text(status, source) {
 // the values of the server's preview.
 function withdrawal_lines(doctype, name, action, preview) {
     const esc = frappe.utils.escape_html;
-    const lines = [__('"{0}" on {1} {2} takes its release away from the lot.', [__(action), __(doctype), esc(name)])];
+    // TASKS-438 item E.5 (decision 528): what the action does to the lot record, in the server's words
+    // (`certificate_rules.withdrawal_effect`): "takes the release away" only when this certificate released it
+    const lines = [__('"{0}" on {1} {2}: {3}.', [__(action), __(doctype), esc(name), esc(preview.effect)])];
     const records = preview.records || [];
     if (!preview.lot) {
         lines.push(__('This certificate names no lot record: no lot record changes. A reason is still required.'));
@@ -612,11 +614,11 @@ function ask_withdrawal_reason(frm, action, preview) {
     if (preview_refuses(preview)) {
         // TASKS-433 item C.4 (decision 492): no reason is asked and no button runs an action the server would refuse
         lines.push(__('The server would refuse this action, so it is not offered here. Nothing was changed.'));
-        show_preview_refusal(frm, __('Withdraw the release'), lines);
+        show_preview_refusal(frm, __('Withdraw the approval'), lines);
         return;
     }
     const d = new frappe.ui.Dialog({
-        title: __('Withdraw the release'),
+        title: __('Withdraw the approval'),
         fields: [
             { fieldtype: 'HTML', fieldname: 'what', options: lines.map((line) => '<p>' + line + '</p>').join('') },
             { fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason for the withdrawal'), reqd: 1, length: WITHDRAWAL_REASON_MAX },

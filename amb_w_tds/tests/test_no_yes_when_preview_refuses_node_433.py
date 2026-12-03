@@ -118,6 +118,8 @@ def withdrawal(**kw):
 		"doctype": "COA AMB",
 		"name": "COA-1",
 		"lot": "LOT-1",
+		"effect": "it takes the release away from lot record LOT-1",
+		"released": True,
 		"available": True,
 		"refused": None,
 		"becomes": "Pending",
@@ -238,7 +240,7 @@ class FormBase:
 					)
 					self.nothing_ran(out)
 					self.assertNotIn(WITHDRAW, out["calls"])
-					self.assertEqual(out["dialogs"][0]["title"], "Withdraw the release")
+					self.assertEqual(out["dialogs"][0]["title"], "Withdraw the approval")
 					self.assertEqual(out["hidden"], press == "primary")
 
 	def test_withdrawal_a_missing_right_is_a_message_without_a_button_as_before(self):
@@ -395,7 +397,7 @@ class TestBothFormsAndTheirSpanish(unittest.TestCase):
 		with open(os.path.join(PKG, "translations", "es.csv"), encoding="utf-8", newline="") as f:
 			spanish = {r[0]: r[1] for r in csv.reader(f) if r}
 		block = self.blocks()["coa_amb"]
-		for source in (*NOT_OFFERED.values(), "Close", "Final approval", "Withdraw the release"):
+		for source in (*NOT_OFFERED.values(), "Close", "Final approval", "Withdraw the approval"):
 			self.assertIn(f"__('{source}')", block, source)
 			self.assertTrue(spanish.get(source), source)
 			self.assertNotEqual(spanish[source], source)
