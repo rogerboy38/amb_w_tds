@@ -25,7 +25,11 @@ PROD_COLUMNS = ("approved_by",)
 
 
 class Site:
-	def __init__(self, amb=(), amb2=(), columns=TEST_COLUMNS, amb2_table=True, comment_table=True):
+	def __init__(
+		self, amb=(), amb2=(), columns=TEST_COLUMNS, amb2_table=True, comment_table=True, no_state_column=()
+	):
+		"""`no_state_column`: the certificate types whose table has no state column on this site (review of
+		TASKS-438, finding 2)."""
 		self.db = sqlite3.connect(":memory:")
 		self.tables = {"COA AMB": patch.STATE_FIELD["COA AMB"]}
 		if amb2_table:
@@ -33,8 +37,9 @@ class Site:
 		self.columns = columns
 		for doctype, field in self.tables.items():
 			extra = "".join(f", `{c}` text" for c in columns)
+			state = "" if doctype in no_state_column else f" `{field}` text,"
 			self.db.execute(
-				f"create table `tab{doctype}` (name text primary key, docstatus int, `{field}` text,"
+				f"create table `tab{doctype}` (name text primary key, docstatus int,{state}"
 				f" batch_reference text, modified text, modified_by text{extra})"
 			)
 		for doctype, rows in (("COA AMB", amb), ("COA AMB2", amb2)):
@@ -371,6 +376,30 @@ class TestSiteShapes(unittest.TestCase):
 		self.assertEqual(site.state("COA AMB", "C-D"), "Draft")
 		self.assertNotIn("(f)", result["counts"])
 		self.assertNotIn("(0) COA AMB2", result["counts"])
+
+	def test_a_site_whose_certificate_table_lacks_the_state_column(self):
+		"""Review of TASKS-438, finding 2: the type is not read (a select of its state column would stop the migrate
+		with "Unknown column"); the other type is done as on any site."""
+		site = Site(amb2=[("I-0", 0, ""), ("I-F", 0, "Approved", None, "u.b")], no_state_column=("COA AMB",))
+		site.db.execute("insert into `tabCOA AMB` (name, docstatus) values ('C-A', 1)")
+		result, said = site.run()
+		for query in site.queries:
+			self.assertNotIn("`tabCOA AMB`", query)
+		self.assertEqual(result["changed"], [("COA AMB2", "I-0", "", "Draft")])
+		self.assertEqual(set(result["counts"]), {"(0) COA AMB2", "(f)"})
+		self.assertEqual(len(site.comments), 1)
+		site = Site(amb=[("C-A", 1, None)], no_state_column=("COA AMB2",))
+		site.db.execute("insert into `tabCOA AMB2` (name, docstatus) values ('I-0', 0)")
+		result, said = site.run()
+		for query in site.queries:
+			self.assertNotIn("`tabCOA AMB2`", query)
+		self.assertEqual(result["changed"], [("COA AMB", "C-A", "", "Certificate Shared")])
+
+	def test_a_site_where_neither_table_has_its_state_column(self):
+		site = Site(no_state_column=("COA AMB", "COA AMB2"))
+		result, said = site.run()
+		self.assertEqual((site.queries, site.writes, site.comments), ([], [], []))
+		self.assertIn("nothing written", said[-1])
 
 	def test_a_site_without_either_table(self):
 		site = Site()

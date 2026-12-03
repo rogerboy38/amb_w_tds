@@ -18,6 +18,7 @@ The app's share post gets a fifth paragraph, "Release date: …" ("Fecha de libe
 
 ### Review fixes
 - Finding 1 (E.5, decision 528): the withdrawal's Raven post says "after the release by … was withdrawn" only when this certificate had released the lot record; otherwise "… was withdrawn. It had not released this lot record, so this withdrawal did not change its status." or, when the record's status came from this certificate without a release, "… the status <status> the record had from it was taken away." Decided by the same read as the Comment (`what_it_gave`, before the lot app writes; kept on the document by `keep_withdrawal_reason`) and sent to the job as plain values (`gave`, `gave_status`). Spanish rows. Tests: `tests/test_withdrawal_post_says_what_happened_438.py`.
+- Finding 2 (E.1): a test now pins that a certificate type whose table has no state column is not read (the patch would otherwise stop the migrate with "Unknown column"); no code change. Tests: `tests/test_certificate_states_patch_438.py`.
 
 ## 13.12.37 — 2026-12
 
