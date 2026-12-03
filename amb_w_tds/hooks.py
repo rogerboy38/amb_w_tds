@@ -402,6 +402,12 @@ jinja = {
 # (PR #31 moves those records to production_only_* files, which carry their own filter).
 _PRODUCTION_ONLY_DOCTYPES = ["AMB Cost Factors", "Quotation Item Escalated"]
 
+# TASKS-449 (decision 588): the field-order Property Setters a Customize Form save would write for the DocTypes whose
+# layout this app's DocType JSON alone decides (decision 575). The Property Setter export filter below leaves them out.
+_JSON_DECIDES_FIELD_ORDER_SETTERS = [
+    f"{doctype}-main-field_order" for doctype in ("COA AMB", "COA AMB2", "TDS Product Specification")
+]
+
 _AMB_W_TDS_DOCTYPES = [
     # Owned by amb_w_tds (defined in this app)
     "AMB Pack Plan Item",
@@ -521,7 +527,11 @@ fixtures = [
          ["dt", "in", _AMB_W_TDS_DOCTYPES],
          ["name", "in", _AMB_W_TDS_CF_EXCEPTIONS],
      ]},
-    {"doctype": "Property Setter",        "filters": [["doc_type", "in", _AMB_W_TDS_DOCTYPES]]},
+    # TASKS-449 (decision 588): never export the field-order setter a site saves for a DocType whose layout this
+    # app's own JSON decides (decision 575), so an export cannot ship a saved layout again. Narrow, by name (Hugh's
+    # word on TASKS-449): the field-order setters shipped for Frappe/ERPNext DocTypes stay exportable (decision 587).
+    {"doctype": "Property Setter",        "filters": [["doc_type", "in", _AMB_W_TDS_DOCTYPES],
+                                                       ["name", "not in", _JSON_DECIDES_FIELD_ORDER_SETTERS]]},
     # F-L1 (2026-09-06, Hugh's word): BOM Formula runs on Custom DocPerms (standard 0).
     # Declaring the FULL destination (all four rows) makes the fixture idempotent and
     # wipe-proof on every migrate — sync_fixtures upserts by name and never deletes.
