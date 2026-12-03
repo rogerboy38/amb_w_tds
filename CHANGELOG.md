@@ -1,5 +1,12 @@
 # Changelog
 
+## 13.12.43 — 2026-12
+
+**No migrate: no patch, no DocType, no fixture changed.** A backend restart (web + workers: Python code changed) and `bench --site <site> clear-cache` (the Spanish translations changed). No JavaScript changed, so no build. TASKS-448, item C.5 of the certificates app; commit `eabf2942`.
+
+### Item C.5: the withdrawal sentence for a user who may not read the lot record says a reason is required (decision 582 a)
+The refusal of a withdrawal without a reason (the save of a Reject and the cancel, on every path) tells a user who may not read the certificate's lot record, or when that record does not exist, "{0} {1} cannot be withdrawn without a reason. A reason is required, and the lot record {2} cannot be shown to your user." instead of 13.12.41's "{0} {1} cannot be withdrawn for a reason on lot record {2}, which your user may not read.", which said that a reason was needed only in its title. It is still the only message, with no fact of the lot record and no framework message beside it; the title stays "Reason required". A user who may read the lot record gets the full sentence, as before. The Spanish row replaces the old one. Tests: `tests/test_withdrawal_sentence_says_reason_448.py`.
+
 ## 13.12.42 — 2026-12
 
 **`bench --site <site> migrate`, once.** The model sync re-imports COA AMB, COA AMB2 and COA Filler (their JSON changed: the two certificates' `field_order` now names every field, and three file stamps; no column, label or property changes). Then the one new `[post_model_sync]` patch, `amb_w_tds.patches.t447_drop_shipped_field_order_setters`, deletes the stored Property Setters `COA AMB-main-field_order` and `COA AMB2-main-field_order` if they exist and clears the two DocTypes' cache; it prints each deleted setter with the list it held, or "nothing to delete", and a second run deletes nothing. The fixture sync runs after it (`frappe/migrate.py`: `run_schema_updates`, then `post_schema_updates` with `sync_fixtures`) and no longer holds those two setters, so nothing writes them back. No Python code other than the patch, no JavaScript and no translation changed: no restart or build is needed for this version, and migrate clears the cache itself. TASKS-447, items J.1, J.2 and J.3; commits `8ea6e77` (J.1), `1baa3b0` (J.2), `3285bce` (J.3).
