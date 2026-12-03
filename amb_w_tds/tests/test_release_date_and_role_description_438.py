@@ -37,7 +37,7 @@ def spanish():
 def text(kind, lang=None, **facts):
 	es = spanish()
 	with (
-		mock.patch.object(posts, "_", lambda s, lang=None: es.get(s, s) if lang == "es" else s),
+		mock.patch.object(posts, "_", lambda s, lang=None, context=None: es.get(s, s) if lang == "es" else s),
 		mock.patch.object(posts, "formatdate", item_b6.site_date),
 	):
 		return posts.text_of(dict(FACTS, kind=kind, **facts), lang)
@@ -72,7 +72,7 @@ class TestTheShareText(unittest.TestCase):
 	def test_the_date_is_in_the_sites_format_by_the_framework(self):
 		self.assertIs(posts.formatdate, frappe.utils.formatdate)
 		with (
-			mock.patch.object(posts, "_", lambda s, lang=None: s),
+			mock.patch.object(posts, "_", lambda s, lang=None, context=None: s),
 			mock.patch.object(posts, "formatdate", mock.Mock(return_value="<30.11.2026>")) as formatted,
 		):
 			shown = posts.text_of(dict(FACTS, kind=posts.SHARED, approval_date="2026-11-30"))

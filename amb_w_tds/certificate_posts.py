@@ -85,6 +85,8 @@ CHANNEL_FIELD = {
 SEND = "amb_w_tds.certificate_posts.send"
 LOG = "amb_w_tds.certificate_posts"
 LOT_STATUS_FIELD = "quality_status"
+# TASKS-440 item H.3 (decision 535): the translation context of a lot status value (the lot DocType)
+LOT_STATUS_CONTEXT = rules.LOT_DOCTYPE
 # When the acting user holds no role of the workflow step: the first of these the user holds is named.
 KNOWN_ROLES = ("Quality Manager", "Quality User", "Sales Manager", "Marketing Manager", "System Manager")
 NO_ROLE = "a role outside the workflow"
@@ -338,13 +340,20 @@ def text_of(facts, lang=None):
 	def t(text):
 		return _(text, lang) if lang else _(text)
 
+	def status_word(value):
+		# TASKS-440 item H.3 (decision 535): a lot status value (Pending, Passed, Failed, Hold) is asked with the lot
+		# DocType as context, as the lot form asks its Select options (`__(option, null, df.parent)`): the rows
+		# "Pending" and "Failed" of es.csv carry that context and change no other text of the site. Without a row
+		# for that context the framework falls back to the plain one ("Passed" -> ERPNext's "Aprobado").
+		return _(value, lang, LOT_STATUS_CONTEXT)
+
 	def v(value):
 		return escape_html(cstr(value))
 
 	none = t("none")
 	certificate = f"{v(t(facts.get('doctype')))} {v(facts.get('name'))}"
 	lot = v(facts.get("lot")) if facts.get("lot") else none
-	status = v(t(facts.get("status"))) if facts.get("status") else t("unknown")
+	status = v(status_word(facts.get("status"))) if facts.get("status") else t("unknown")
 	result = v(t(facts.get("result"))) if facts.get("result") else none
 	role = v(t(facts.get("role"))) if facts.get("role") else t(NO_ROLE)
 	if facts.get("kind") == SHARED:
@@ -385,7 +394,7 @@ def text_of(facts, lang=None):
 	if gave == rules.DECIDED:
 		return t(
 			"Lot record {0}: quality status {1}; {2} was withdrawn. It had not released this lot record: the status {3} the record had from it was taken away. Withdrawn by the role {4}."
-		).format(lot, status, certificate, v(t(facts.get("gave_status") or "Pending")), role)
+		).format(lot, status, certificate, v(status_word(facts.get("gave_status") or "Pending")), role)
 	return t(
 		"Lot record {0}: quality status {1}; {2} was withdrawn. It had not released this lot record, so this withdrawal did not change its status. Withdrawn by the role {3}."
 	).format(lot, status, certificate, role)

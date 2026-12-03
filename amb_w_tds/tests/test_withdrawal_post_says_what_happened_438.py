@@ -69,7 +69,7 @@ def posted(event, doc, gave, status="Pending", kept=None):
 
 def english(facts):
 	"""`text_of` with the framework's translation function as a site in English gives it (no site here)."""
-	with mock.patch.object(posts, "_", lambda text, lang=None: text):
+	with mock.patch.object(posts, "_", lambda text, lang=None, context=None: text):
 		return posts.text_of(facts)
 
 
@@ -248,7 +248,7 @@ class TestSpanish(unittest.TestCase):
 
 	def test_in_spanish(self):
 		spanish = self.spanish()
-		with mock.patch.object(posts, "_", lambda s, lang=None: spanish.get(s, s)):
+		with mock.patch.object(posts, "_", lambda s, lang=None, context=None: spanish.get(s, s)):
 			text = posts.text_of(
 				dict(
 					kind=posts.WITHDRAWN,

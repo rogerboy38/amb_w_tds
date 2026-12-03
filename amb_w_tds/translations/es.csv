@@ -127,3 +127,5 @@
 "on this site Batch has no field {0}, so no stock Batch can be linked to lot record {1}: the inspection and non-conformance checks cannot be run.","en este sitio Batch (Lote) no tiene el campo {0}, así que ningún lote de inventario (Batch) puede vincularse al registro de lote {1}: no se pueden ejecutar las comprobaciones de inspección y de no conformidad.",""
 "no stock Batch is linked to lot record {0} or below it: the inspection and non-conformance checks cannot be run.","ningún lote de inventario (Batch) está vinculado al registro de lote {0} ni a los registros debajo de él: no se pueden ejecutar las comprobaciones de inspección y de no conformidad.",""
 "Discarded from Draft; state set to Cancelled.","Descartado desde Borrador; estado cambiado a Cancelado.",""
+"Pending","Pendiente","Batch AMB"
+"Failed","Rechazado","Batch AMB"

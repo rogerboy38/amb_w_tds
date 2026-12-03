@@ -205,7 +205,9 @@ class Site:
 	def running(self):
 		# TASKS-438 item E.6: the site's date format, here day/month/year
 		with (
-			mock.patch.multiple(posts, frappe=self, _=lambda text, lang=None: text, formatdate=site_date),
+			mock.patch.multiple(
+				posts, frappe=self, _=lambda text, lang=None, context=None: text, formatdate=site_date
+			),
 			# review of TASKS-438, finding 1: what the lot record says of the certificate, when the withdrawal kept
 			# no answer of its own on the document (`posts.withdrawal_found`); here, it had released it
 			mock.patch.object(rules, "what_it_gave", self.what_it_gave),
@@ -365,7 +367,7 @@ class TestTheTexts(unittest.TestCase):
 			spanish = {line[0]: line[1] for line in csv.reader(f) if len(line) > 1}
 		asked = []
 
-		def translate(text, lang=None):
+		def translate(text, lang=None, context=None):
 			asked.append(lang)
 			return spanish.get(text, text)
 
