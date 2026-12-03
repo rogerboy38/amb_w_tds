@@ -249,6 +249,8 @@ class Site:
 		with ExitStack() as stack:
 			stack.enter_context(mock.patch.object(rules, "frappe", tds))
 			stack.enter_context(every_withdrawal_has_a_reason())  # TASKS-425 item D
+			# TASKS-446 item B.6: the users of this site may read the lot record (the full sentences)
+			stack.enter_context(mock.patch.object(rules, "lot_hidden", return_value=False))
 			stack.enter_context(mock.patch.object(rules, "nowdate", lambda: TODAY))
 			stack.enter_context(mock.patch.object(frappe, "throw", _throw))
 			for module in (rules, amb, amb2, lq):

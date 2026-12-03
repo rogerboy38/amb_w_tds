@@ -129,3 +129,5 @@
 "{0} {1}: your user may not read this certificate, or it does not exist.","{0} {1}: su usuario no puede leer este certificado, o no existe.",""
 "Your user may not read lot record {0}, so this dialog cannot show what changes there.","Su usuario no puede leer el registro de lote {0}, así que este diálogo no puede mostrar lo que cambia allí.",""
 """{0}"" on {1} {2}.","""{0}"" en {1} {2}.",""
+"{0} {1} cannot be approved for a reason on lot record {2}, which your user may not read.","{0} {1} no se puede aprobar por un motivo en el registro de lote {2}, que su usuario no puede leer.",""
+"{0} {1} cannot be withdrawn for a reason on lot record {2}, which your user may not read.","{0} {1} no se puede retirar por un motivo en el registro de lote {2}, que su usuario no puede leer.",""

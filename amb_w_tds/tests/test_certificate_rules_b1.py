@@ -294,6 +294,8 @@ def site(
 	with ExitStack() as stack:
 		stack.enter_context(mock.patch.object(rules, "frappe", fake))
 		stack.enter_context(every_withdrawal_has_a_reason())  # TASKS-425 item D
+		# TASKS-446 item B.6: the users of this stand-in site may read the lot record (the full sentences)
+		stack.enter_context(mock.patch.object(rules, "lot_hidden", return_value=False))
 		# TASKS-385: the type check now reads the product's Item; on this stand-in site no product is an Item, so no
 		# type is judged here (the type has its own tests in test_certificate_links_b2).
 		stack.enter_context(mock.patch.object(api, "frappe", fake))

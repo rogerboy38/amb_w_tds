@@ -1266,8 +1266,34 @@ def approvable_lot_batches(doc):
 	before). The reason is `lot_batches_or_reason`'s (TASKS-438 item E.2)."""
 	batches, reason = lot_batches_or_reason(doc)
 	if reason:
-		_refuse(doc, reason)
+		frappe.throw(lot_batches_refusal(doc, reason), title=_("Approval refused"))
 	return batches
+
+
+def lot_hidden(lot):
+	"""TASKS-446 item B.6 (decision 572): True when the user may not read lot record `lot` (or it does not exist).
+	Asked through the release previews' quiet question (`release_preview.lot_not_readable`, item A1): every message
+	the framework's permission question prints, and the "not found" of a missing record, is taken back, so the
+	refusal that reads it carries its one sentence and no framework message beside it. No lot named: False."""
+	if not lot:
+		return False
+	from amb_w_tds.api import release_preview
+
+	return bool(release_preview.lot_not_readable(lot))
+
+
+def lot_batches_refusal(doc, reason):
+	"""TASKS-446 item B.6 (decision 572): the whole sentence of the approval refused for want of stock Batches
+	(`lot_batches_or_reason`'s `reason`, computed from the lot record and the records below it). A user who may not
+	read the lot record (`lot_hidden`) is told only that the approval is refused for a reason on that record, with
+	no fact of the record; a reader gets the full sentence (`refusal`). The approval itself
+	(`approvable_lot_batches`) and its preview (`approval_refused_for`) both read it: one text."""
+	lot = doc.get("batch_reference")
+	if lot_hidden(lot):
+		return _(
+			"{0} {1} cannot be approved for a reason on lot record {2}, which your user may not read."
+		).format(_(doc.doctype), doc.name or "", lot)
+	return refusal(doc, reason)
 
 
 def rejected_inspections(batches):
@@ -1537,9 +1563,15 @@ def approval_refused_for(doc):
 	because no filler is recorded on it (`no_filler_reason`) or because no stock Batch is linked to its lot record
 	or below it (`lot_batches_or_reason`), in the order the approval asks them; else None. The other refusals of
 	`refuse_unless_approvable` are not judged here (they depend on who approves, or are shown by the preview in
-	their own way: a Held row)."""
-	reason = no_filler_reason(doc) or lot_batches_or_reason(doc)[1]
-	return refusal(doc, reason) if reason else None
+	their own way: a Held row).
+
+	TASKS-446 item B.6 (decision 572): the no-Batch refusal is `lot_batches_refusal`'s sentence (the generic one for
+	a user who may not read the lot record)."""
+	unrecorded = no_filler_reason(doc)
+	if unrecorded:
+		return refusal(doc, unrecorded)
+	reason = lot_batches_or_reason(doc)[1]
+	return lot_batches_refusal(doc, reason) if reason else None
 
 
 def refuse_unless_approvable(doc):
@@ -1986,8 +2018,20 @@ def refuse_withdrawal_without_reason(doc, lot):
 	"""Decision 446: the save (or cancel) that takes a release away is refused without a reason, for every role and
 	on every path; also when the certificate names no lot (`lot` empty: no lot record changes, and the message says
 	so). A reason longer than `WITHDRAWAL_REASON_MAX` is refused too, rather than cut. -> the reason. The message
-	says what the withdrawal does to the lot record (`withdrawal_effect`, TASKS-438 item E.5)."""
+	says what the withdrawal does to the lot record (`withdrawal_effect`, TASKS-438 item E.5).
+
+	TASKS-446 item B.6 (decision 572): that message names facts of the lot record (whether this certificate released
+	it, the status it has from it). A user who may not read the lot record (`lot_hidden`) is told only that the
+	certificate cannot be withdrawn for a reason on that record; `withdrawal_effect` is then not read. A reader
+	gets the full sentence, as before."""
 	reason = withdrawal_reason(doc)
+	if not reason and lot_hidden(lot):
+		frappe.throw(
+			_(
+				"{0} {1} cannot be withdrawn for a reason on lot record {2}, which your user may not read."
+			).format(_(doc.doctype), doc.name or "", lot),
+			title=_("Reason required"),
+		)
 	if not reason:
 		frappe.throw(
 			_(

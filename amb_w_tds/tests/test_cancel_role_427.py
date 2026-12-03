@@ -222,7 +222,12 @@ def cancel(steps, user, roles, reason=None, flags=None):
 	d.add_comment = mock.Mock()
 	if flags:
 		d.flags = frappe._dict(flags)
-	with _Throws(user, roles) as fake, mock.patch.object(amb.frappe, "msgprint", mock.Mock()):
+	# TASKS-446 item B.6: these users may read the lot record (the full sentence, as before)
+	with (
+		_Throws(user, roles) as fake,
+		mock.patch.object(amb.frappe, "msgprint", mock.Mock()),
+		mock.patch.object(rules, "lot_hidden", return_value=False),
+	):
 		try:
 			if reason is None:
 				for step in steps:
