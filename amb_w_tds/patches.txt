@@ -101,3 +101,8 @@ amb_w_tds.patches.t427_fillers_one_per_line
 # after the model sync, and after the B.7.1 patch above. Its count query is in the patch's text; with a count of 0,
 # or on a site without the columns, it writes nothing. The text field itself is never written.
 amb_w_tds.patches.t433_fillers_to_rows
+
+# TASKS-447 (decision 575): the field-order Property Setters this app used to ship are deleted once, so the DocType
+# JSON alone decides the form's layout; the fixture no longer ships them. Prints what it deleted, or "nothing to
+# delete"; a second run deletes nothing. After the model sync and before the fixture sync.
+amb_w_tds.patches.t447_drop_shipped_field_order_setters
