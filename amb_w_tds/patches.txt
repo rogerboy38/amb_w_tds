@@ -10,6 +10,12 @@ amb_w_tds.patches.v13_5.restore_amb_workspaces
 # No-op where the role already exists (wsl); its real work is vpt and prod.
 amb_w_tds.patches.v17_sr1.create_verifier_read_only_role
 
+# TASKS-438 item E.1 (decision 523): every certificate's workflow state is set once, explicitly, with a Comment, BEFORE
+# the fixture sync imports the workflows (whose `update_default_workflow_status` would set the empty states silently).
+# It runs on the old schema: every table and column is looked up first. Count query in the patch's text; with a count
+# of 0 it writes nothing; a second run finds 0.
+amb_w_tds.patches.t438_certificate_states
+
 [post_model_sync]
 # Patches added in this section will be executed after doctypes are migrated
 
