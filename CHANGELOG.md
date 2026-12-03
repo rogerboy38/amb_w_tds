@@ -21,6 +21,7 @@ The app's share post gets a fifth paragraph, "Release date: …" ("Fecha de libe
 - Finding 2 (E.1): a test now pins that a certificate type whose table has no state column is not read (the patch would otherwise stop the migrate with "Unknown column"); no code change. Tests: `tests/test_certificate_states_patch_438.py`.
 - Finding 4 (E.1): the patch adds the Comment and counts a certificate as changed only when its UPDATE changed the row (the cursor's `rowcount`); a certificate changed or deleted between the select and the UPDATE gets no Comment and is printed as "not written". The docstring says so. Tests: `tests/test_certificate_states_patch_438.py`.
 - Finding 5 (E.2): Spanish rows for the sentences the preview now shows: "{0} {1} cannot be approved: {2}", the no-filler reason, the two no-Batch reasons, and the title "Approval refused". Tests: `tests/test_preview_learns_two_refusals_438.py`.
+- Finding 8: the `before_discard` docstring of the certificates (`coa_amb2.py`, `ApprovedLock`) states the rule of item E.5 (only a stored Draft is discarded); text only.
 
 ## 13.12.37 — 2026-12
 
