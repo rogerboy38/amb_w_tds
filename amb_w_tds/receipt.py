@@ -6,6 +6,11 @@ cuñetes: the seven checks as grade rows, graded OK (Accepted) or Not OK (Reject
 
 The reader of the type lives in `certificate_rules` (`specification_types`), beside the rules that ask it; this
 module publishes it with the signature the other apps late-bind (TASKS-428 `INTERFACES.md`).
+
+The type field ships in two fixture files, `custom_field.json` and its own `custom_field_specification_type.json`;
+`bench export-fixtures` rewrites only the big one (no `fixtures` entry in hooks.py names the small one, so it is
+never rewritten nor deleted), and since `sync_fixtures` imports the files in name order with force, the small one,
+imported last, wins at the next migrate: change the field in both files, or the small one undoes the change.
 """
 
 import frappe

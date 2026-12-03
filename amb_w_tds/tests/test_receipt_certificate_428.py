@@ -547,6 +547,22 @@ class TestReceiptStates(unittest.TestCase):
 		)
 		self.assertTrue(fake.sql.call_args.kwargs["as_dict"])
 
+	def test_the_column_the_query_filters_on_is_indexed(self):
+		"""Review of TASKS-428, note 11: `receipt_states` filters COA AMB2 on `batch_reference`, a field of the
+		DocType JSON, which carries `search_index` (the framework adds the index at migrate)."""
+		import json
+		import os
+
+		path = os.path.join(
+			os.path.dirname(rules.__file__), "amb_w_tds", "doctype", "coa_amb2", "coa_amb2.json"
+		)
+		with open(path, encoding="utf-8") as f:
+			field = {df["fieldname"]: df for df in json.load(f)["fields"]}["batch_reference"]
+		self.assertEqual((field["fieldtype"], field.get("search_index")), ("Link", 1))
+		with site() as fake:
+			receipt.receipt_states("CONT-1")
+		self.assertIn("c.batch_reference in %(containers)s", " ".join(fake.sql.call_args.args[0].split()))
+
 	def test_only_a_certificate_approved_by_another_person_and_of_the_exact_type_stands(self):
 		for row in (
 			receipt_row("C-1", "CONT-1", "Fail", approved_by="filler.a"),
