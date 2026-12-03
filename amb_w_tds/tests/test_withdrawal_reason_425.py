@@ -767,7 +767,10 @@ class TestTheCallThatCarriesTheReason(unittest.TestCase):
 	def test_the_cancelled_state_is_the_workflows_one_state_at_docstatus_2(self):
 		with Endpoint(stored("COA AMB", "Certificate Shared", docstatus=1)):
 			self.assertEqual(api.cancelled_state("COA AMB"), "Cancelled")
-			self.assertIsNone(api.cancelled_state("COA AMB2"))  # its workflow has no cancelled state
+			# TASKS-440 item H.2 (decision 535): its workflow has Cancelled at docstatus 2 now. A plain cancel of a
+			# COA AMB2 is never run by `withdraw` (`withdraws` is False for it: no COA AMB2 is shared)
+			self.assertEqual(api.cancelled_state("COA AMB2"), "Cancelled")
+			self.assertFalse(api.withdraws(stored("COA AMB2", "Approved", docstatus=1)))
 
 	def test_the_reason_is_taken_away_when_the_action_fails(self):
 		with Endpoint(stored("COA AMB2", "Approved")) as e:

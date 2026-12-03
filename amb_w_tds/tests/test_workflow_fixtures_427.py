@@ -75,6 +75,8 @@ DOCSTATUS = {
 		"Approved": "0",
 		"Auto Approved": "0",
 		"Saved": "0",
+		# TASKS-440 item H.2 (decision 535): no transition goes there; a Discard from Draft sets it (item H.1)
+		"Cancelled": "2",
 	},
 }
 
@@ -153,7 +155,8 @@ class TestTheTwoWorkflowsAsRuled(unittest.TestCase):
 		self.assertFalse(
 			[t for t in shipped()["COA AMB2"]["transitions"] if t["action"] in (SHARE, "Cancel")]
 		)
-		self.assertFalse([s for s in shipped()["COA AMB2"]["states"] if s["state"] in (SHARED, "Cancelled")])
+		# TASKS-440 item H.2 (decision 535): COA AMB2 has the state Cancelled (docstatus 2), with no transition
+		self.assertFalse([s for s in shipped()["COA AMB2"]["states"] if s["state"] == SHARED])
 
 	def test_the_states_and_their_docstatus(self):
 		for doctype, record in shipped().items():

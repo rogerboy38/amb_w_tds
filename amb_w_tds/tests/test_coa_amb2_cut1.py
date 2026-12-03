@@ -141,7 +141,11 @@ class TestWorkflowFixture(unittest.TestCase):
 	def test_states_and_the_workflow_flags_are_unchanged(self):
 		w = _workflows()["submit_and_start_workflow"]
 		# 13.12.6 (TASKS-280c): six states, all docstatus 0 — Certificate Shared (1) and Cancelled (2) are gone
-		self.assertEqual([(s["state"], str(s["doc_status"]), s["allow_edit"]) for s in w["states"]], STATES)
+		# TASKS-440 item H.2 (decision 535): Cancelled (2) is back as a state, with no transition into it
+		self.assertEqual(
+			[(s["state"], str(s["doc_status"]), s["allow_edit"]) for s in w["states"]],
+			STATES + [("Cancelled", "2", "Quality Manager")],
+		)
 		self.assertEqual((w["document_type"], w["is_active"], w["workflow_state_field"], w["override_status"], w["send_email_alert"]),
 			("COA AMB2", 1, "workflow_state", 0, 0))
 

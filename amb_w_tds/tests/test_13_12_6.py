@@ -31,9 +31,13 @@ class TestApprovedIsTheEnd(unittest.TestCase):
 		self.transitions = self.w["transitions"]
 
 	def test_every_state_is_docstatus_0(self):
+		# TASKS-440 item H.2 (decision 535): "Cancelled" at docstatus 2 is added, with no transition into it (a
+		# Discard from Draft sets it, item H.1); every state a transition reaches is still docstatus 0
 		self.assertEqual({s["state"] for s in self.w["states"]},
-			{"Draft", "Validated", "Pending Supervisor", "Approved", "Auto Approved", "Saved"})
-		self.assertEqual({str(s["doc_status"]) for s in self.w["states"]}, {"0"})
+			{"Draft", "Validated", "Pending Supervisor", "Approved", "Auto Approved", "Saved", "Cancelled"})
+		self.assertEqual({str(s["doc_status"]) for s in self.w["states"] if s["state"] != "Cancelled"}, {"0"})
+		self.assertEqual([str(s["doc_status"]) for s in self.w["states"] if s["state"] == "Cancelled"], ["2"])
+		self.assertFalse([t for t in self.transitions if "Cancelled" in (t["state"], t["next_state"])])
 
 	def test_the_only_way_out_of_approved_is_reject(self):
 		out = [(t["action"], t["next_state"], t["allowed"]) for t in self.transitions if t["state"] == "Approved"]
@@ -79,7 +83,9 @@ class TestApprovedIsTheEnd(unittest.TestCase):
 		self.assertEqual([(s["state"], s["allow_edit"]) for s in self.w["states"]],
 			[("Draft", "All"), ("Validated", "Quality User"), ("Pending Supervisor", "Quality User"),
 			 ("Pending Supervisor", "Quality Manager"), ("Approved", "Quality Manager"),
-			 ("Auto Approved", "Quality User"), ("Saved", "All")])
+			 ("Auto Approved", "Quality User"), ("Saved", "All"),
+			 # TASKS-440 item H.2 (decision 535), as COA AMB's Cancelled
+			 ("Cancelled", "Quality Manager")])
 
 	def test_workflow_head_fields_unchanged(self):
 		w = self.w
