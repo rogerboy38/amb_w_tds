@@ -12,6 +12,8 @@ Reads write nothing. With a lot app from before TASKS-425 (no `preview_withdrawa
 (`available` false) and the dialog shows no list; the action itself is not changed by that.
 """
 
+from contextlib import contextmanager
+
 import frappe
 import frappe.permissions
 from frappe import _
@@ -35,20 +37,45 @@ def not_readable_certificate(doctype, name):
 	)
 
 
+@contextmanager
+def messages_taken_back():
+	"""TASKS-444, second read (findings 1, 2 and 12): every message the block puts in the response's message log is
+	taken back when it ends normally or with DoesNotExistError (any other fault keeps its message).
+
+	A permission question asked WITHOUT a message still prints one: when the record-level check fails, Frappe's
+	`frappe.permissions.has_permission` asks the doctype-level question again with its default `print_logs=True`
+	(`permissions.py`, "elif has_permission(doc.doctype)"), and for a user without role read on the type that inner
+	question prints "User … does not have doctype access via role permission …" (decorator
+	`print_has_permission_check_logs`). `print_logs=False` or no `throw` does not reach the inner call.
+
+	So the log's length is noted before the block and the log is cut back to it after: exactly what the block
+	added, whether that is nothing, one message or more. `frappe.clear_last_message()` would take back one message
+	whatever was added: one too few after the inner question's message, and under `frappe.flags.mute_messages`
+	(where `msgprint` adds nothing) an earlier, unrelated message of the response."""
+	mark = len(frappe.message_log)
+	try:
+		yield
+	except frappe.DoesNotExistError:
+		del frappe.message_log[mark:]
+		raise
+	del frappe.message_log[mark:]
+
+
 def _certificate(doctype, name):
 	"""The stored certificate, for a user who may read it. Only the two certificate types are served.
 
 	TASKS-444 item N5 (decision 560): read is judged before anything is said about the name. A name the user may not
 	read and a name that does not exist get the same answer: a PermissionError with `not_readable_certificate`'s
-	sentence, and nothing else in the message log (the framework's "not found" message is taken back; the read is
-	asked without the framework's own message, `holds`). Before, a name that did not exist was answered "not found"
-	and one that existed "No permission", which told a user who may read neither which names exist."""
+	sentence, and nothing else in the message log (the framework's "not found" message and its permission message
+	are taken back, `messages_taken_back`; the read is asked through `holds`). Before, a name that did not exist was
+	answered "not found" and one that existed "No permission", which told a user who may read neither which names
+	exist."""
 	if doctype not in rules.STATE_FIELD:
 		frappe.throw(_("{0} is not a certificate.").format(doctype), title=_("Certificate"))
 	try:
-		doc = frappe.get_doc(doctype, name)
+		with messages_taken_back():
+			doc = frappe.get_doc(doctype, name)
 	except frappe.DoesNotExistError:
-		frappe.clear_last_message()  # the framework's "not found" message
 		doc = None
 	if doc is None or not holds(doc, "read"):
 		# escaped: the desk shows a thrown message as markup, and the name is the caller's
@@ -63,15 +90,16 @@ def _certificate(doctype, name):
 def lot_not_readable(lot):
 	"""TASKS-444 item A1 (decision 558): None when the user may read lot record `lot` (or no lot is named), else the
 	sentence the previews answer in place of what the lot app would list. Asked as the letter rules,
-	`frappe.has_permission("Batch AMB", "read", lot)`, which prints no message of its own (it prints only with
-	`throw`). A lot record that does not exist gets the same sentence (its "not found" message is taken back): the
-	preview says nothing about which lot names exist."""
+	`frappe.has_permission("Batch AMB", "read", lot)`. Every message the question prints is taken back
+	(`messages_taken_back`): for a user without role read on Batch AMB the framework prints one even without
+	`throw`, and a successful preview must carry none. A lot record that does not exist gets the same sentence (its
+	"not found" message is taken back too): the preview says nothing about which lot names exist."""
 	if not lot:
 		return None
 	try:
-		readable = frappe.has_permission(rules.LOT_DOCTYPE, "read", lot)
+		with messages_taken_back():
+			readable = frappe.has_permission(rules.LOT_DOCTYPE, "read", lot)
 	except frappe.DoesNotExistError:
-		frappe.clear_last_message()
 		readable = False
 	if readable:
 		return None
@@ -150,10 +178,15 @@ def holds(doc, ptype):
 	The same function is called here with `print_logs=False`: the same role permissions, `if_owner`, user
 	permissions, shares and permission hooks, in the same order (the parameter decides only whether the message is
 	printed); `ignore_permissions` on the document is honoured as `Document.has_permission` does. So `for_action`
-	answers with no server message, and `withdraw`'s refusal carries its one sentence and nothing beside it."""
+	answers with no server message, and `withdraw`'s refusal carries its one sentence and nothing beside it.
+
+	TASKS-444, second read (finding 1): `print_logs=False` does not reach the framework's inner doctype-level
+	question, which prints for a user without role read on the type (a user who reads the record through a share
+	or a user permission, say). What the question prints is therefore taken back (`messages_taken_back`)."""
 	if doc.flags.ignore_permissions:
 		return True
-	return bool(frappe.permissions.has_permission(doc.doctype, ptype, doc, print_logs=False))
+	with messages_taken_back():
+		return bool(frappe.permissions.has_permission(doc.doctype, ptype, doc, print_logs=False))
 
 
 def not_allowed(doc, action=None):
