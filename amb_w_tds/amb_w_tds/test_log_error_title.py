@@ -73,7 +73,7 @@ KNOWN_DEBT = {
     "amb_w_tds/amb_w_tds/api/plant_management.py": 4,
     "amb_w_tds/amb_w_tds/doctype/barrel/barrel.py": 1,
     "amb_w_tds/amb_w_tds/doctype/certification_document/certification_document.py": 2,
-    "amb_w_tds/amb_w_tds/doctype/coa_amb2/coa_amb2.py": 15,
+    "amb_w_tds/amb_w_tds/doctype/coa_amb2/coa_amb2.py": 13,
     "amb_w_tds/amb_w_tds/doctype/container_selection/container_selection.py": 2,
     "amb_w_tds/amb_w_tds/doctype/product_compliance/product_compliance.py": 2,
     "amb_w_tds/amb_w_tds/doctype/tds_product_specification/tds_product_specification.py": 1,

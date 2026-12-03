@@ -191,8 +191,10 @@ def _lot_preview(function, *args, **kwargs):
 		frappe.clear_last_message()
 		return {"available": True, "preview": {}, "refused": str(e)}
 	except Exception:
+		# TASKS-444 item A2 (decision 559): the title is written as a literal, as the app's lint test asks of every
+		# `log_error` (`amb_w_tds/test_log_error_title.py`); it is `PREVIEW_FAULT_TITLE`, which a test holds equal
 		frappe.log_error(
-			title=PREVIEW_FAULT_TITLE,
+			title="Certificate release preview failed",
 			message=f"{function}{args!r}\n{frappe.get_traceback()}",
 		)
 		return {"available": False, "preview": {}, "refused": None}
