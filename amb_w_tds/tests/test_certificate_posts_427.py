@@ -65,6 +65,7 @@ def certificate(doctype="COA AMB", state="Approved", before="Pending Supervisor"
 		item_name=None,
 		batch_reference="LOT-1",
 		overall_result="Pass",
+		approval_date="2026-11-30",  # TASKS-438 item E.6: the share post says it
 	)
 	values.update(kw)
 	stored = None
@@ -199,7 +200,8 @@ class Site:
 
 	# what the tests do
 	def running(self):
-		return mock.patch.multiple(posts, frappe=self, _=lambda text, lang=None: text)
+		# TASKS-438 item E.6: the site's date format, here day/month/year
+		return mock.patch.multiple(posts, frappe=self, _=lambda text, lang=None: text, formatdate=site_date)
 
 	def event(self, name, doc):
 		with self.running():
@@ -229,6 +231,12 @@ class Site:
 		return self.work()
 
 
+def site_date(value):
+	"""`frappe.utils.formatdate` on a site whose date format is dd/mm/yyyy (no site here)."""
+	year, month, day = str(value).split("-")
+	return f"{day}/{month}/{year}"
+
+
 CONFIGURED = {
 	posts.BOT_FIELD: "quality-bot",
 	"coa_quality_raven_channel": "raven-quality",
@@ -251,7 +259,7 @@ def site_notification(enabled=1, channels=("raven-quality",), **kw):
 	return record
 
 
-SHARE_TEXT = "<p>Certificate shared: COA AMB CERT-1</p><p>Product: P-0307 (Powder 200X)</p><p>Lot record: LOT-1</p><p>Result: Pass</p>"
+SHARE_TEXT = "<p>Certificate shared: COA AMB CERT-1</p><p>Product: P-0307 (Powder 200X)</p><p>Lot record: LOT-1</p><p>Result: Pass</p><p>Release date: 30/11/2026</p>"
 RELEASE_TEXT = "Lot record LOT-1: quality status Passed, by the approval of {0} CERT-1 (result Pass). Approved by the role Quality Manager."
 WITHDRAWAL_TEXT = "Lot record LOT-1: quality status Pending, after the release by {0} CERT-1 was withdrawn. Withdrawn by the role Quality Manager."
 
@@ -283,7 +291,8 @@ class TestTheTexts(unittest.TestCase):
 		)
 		self.assertEqual(
 			site.posted("on_submit", share)[0][2],
-			"<p>Certificate shared: COA AMB CERT-1</p><p>Product: none</p><p>Lot record: none</p><p>Result: Pass</p>",
+			"<p>Certificate shared: COA AMB CERT-1</p><p>Product: none</p><p>Lot record: none</p><p>Result: Pass</p>"
+			"<p>Release date: 30/11/2026</p>",
 		)
 
 	def test_a_lot_release_says_lot_new_status_certificate_and_the_role(self):
@@ -331,7 +340,7 @@ class TestTheTexts(unittest.TestCase):
 		text = site.posted("on_submit", share)[0][2]
 		self.assertIn("COA AMB CERT-&lt;1&gt;</p>", text)
 		self.assertIn("(&lt;b&gt;Powder&lt;/b&gt; &amp; more)", text)
-		self.assertEqual(text.count("<"), 8)  # the four paragraphs of the post itself, opened and closed
+		self.assertEqual(text.count("<"), 10)  # the five paragraphs of the post itself, opened and closed
 
 	def test_the_message_is_linked_to_the_certificate(self):
 		site = Site(settings=CONFIGURED)
@@ -355,8 +364,9 @@ class TestTheTexts(unittest.TestCase):
 			product_name="Polvo",
 			lot="LOT-1",
 			result="Pass",
+			approval_date="2026-11-30",
 		)
-		with mock.patch.object(posts, "_", translate):
+		with mock.patch.object(posts, "_", translate), mock.patch.object(posts, "formatdate", site_date):
 			share = posts.text_of(dict(facts, kind=posts.SHARED), "es")
 			release = posts.text_of(dict(facts, kind=posts.RELEASED, status="Passed", role=None), "es")
 			withdrawal = posts.text_of(
@@ -364,7 +374,8 @@ class TestTheTexts(unittest.TestCase):
 			)
 		self.assertEqual(
 			share,
-			"<p>Certificado compartido: COA AMB CERT-1</p><p>Producto: P-0307 (Polvo)</p><p>Registro de lote: LOT-1</p><p>Resultado: Pass</p>",
+			"<p>Certificado compartido: COA AMB CERT-1</p><p>Producto: P-0307 (Polvo)</p><p>Registro de lote: LOT-1</p><p>Resultado: Pass</p>"
+			"<p>Fecha de liberación: 30/11/2026</p>",
 		)
 		self.assertEqual(
 			release,
@@ -413,6 +424,7 @@ class TestTheShareTextKeepsItsFourLinesInRaven(unittest.TestCase):
 				"Product: P-0307 (Powder 200X)",
 				"Lot record: LOT-1",
 				"Result: Pass",
+				"Release date: 30/11/2026",
 			],
 		)
 		self.assertEqual(str(stored), SHARE_TEXT)
@@ -423,7 +435,7 @@ class TestTheShareTextKeepsItsFourLinesInRaven(unittest.TestCase):
 
 	def test_no_part_is_joined_by_a_line_break(self):
 		self.assertNotIn("<br", SHARE_TEXT)
-		self.assertEqual(SHARE_TEXT.count("<p>"), 4)
+		self.assertEqual(SHARE_TEXT.count("<p>"), 5)
 
 
 class TestByWhomIsARole(unittest.TestCase):
@@ -512,6 +524,7 @@ class TestWhichSavesPost(unittest.TestCase):
 				"status": "Passed",
 				"result": "Pass",
 				"role": "Quality Manager",
+				"approval_date": "2026-11-30",  # TASKS-438 item E.6: as text
 			},
 		)
 

@@ -3,7 +3,8 @@
 Three posts, one text each (`text_of`):
 
 - the SHARE of a customer certificate (COA AMB, Approved -> Certificate Shared): the certificate's name, the
-  product's code and its name as the Item carries it, the lot record and the result;
+  product's code and its name as the Item carries it, the lot record, the result and the release date (the
+  certificate's approval date; TASKS-438 item E.6);
 - a LOT RELEASE: the final approval of a certificate (either type) that names a lot record: the lot record, its
   quality status after the lot app wrote it, the certificate, and who approved AS A ROLE;
 - a WITHDRAWAL: the Reject of an Approved certificate (either type) or the cancel of a shared COA AMB that names a
@@ -55,7 +56,7 @@ is disabled or absent, the text here is the share post.
 
 import frappe
 from frappe import _
-from frappe.utils import cint, cstr, escape_html
+from frappe.utils import cint, cstr, escape_html, formatdate
 
 from amb_w_tds import certificate_rules as rules
 
@@ -153,6 +154,9 @@ def facts_of(kind, doc, lot=None):
 		"status": (frappe.db.get_value(rules.LOT_DOCTYPE, lot, LOT_STATUS_FIELD) or None) if lot else None,
 		"result": doc.get("overall_result") or None,
 		"role": acting_role(doc),
+		# TASKS-438 item E.6 (decision 522): the certificate's approval date, for the share post (as text: it travels
+		# to the job); None when the certificate records none
+		"approval_date": cstr(doc.get("approval_date")) or None,
 	}
 
 
@@ -326,6 +330,11 @@ def text_of(facts, lang=None):
 			product = t("Product: {0} ({1})").format(v(facts.get("product")), v(facts.get("product_name")))
 		else:
 			product = t("Product: {0}").format(v(facts.get("product")) if facts.get("product") else none)
+		# TASKS-438 item E.6 (decision 522): the release date is the certificate's approval date, in the site's
+		# date format (`formatdate`: System Settings' date format, in the job); "not recorded" when it has none (a
+		# certificate shared before the approval recorded its date).
+		approved_on = facts.get("approval_date")
+		released = v(formatdate(approved_on)) if approved_on else t("not recorded")
 		# One paragraph per line, not line breaks: Raven removes every empty tag at the end of a message
 		# until it meets a tag with content, and a text whose only tags are line breaks loses all of them
 		# (seen on a site with Raven 2.8.11: the four parts arrived as one run-on line).
@@ -336,6 +345,7 @@ def text_of(facts, lang=None):
 				product,
 				t("Lot record: {0}").format(lot),
 				t("Result: {0}").format(result),
+				t("Release date: {0}").format(released),
 			)
 		)
 	if facts.get("kind") == RELEASED:
