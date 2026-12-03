@@ -63,7 +63,11 @@ state) and the totals.
 
 HOW IT WRITES: the state field only, by one SQL UPDATE per certificate whose WHERE repeats the group's condition
 (so a certificate changed meanwhile is not written); `modified`, `modified_by` and every other column are left as
-they are; no save, no validation, no Version. Then ONE Comment (type Info) on that certificate:
+they are; no save, no validation, no Version. Only when that UPDATE changed the row (the cursor's `rowcount`, DB-API
+2.0, as Frappe reads it itself; every row a group's condition matches is changed, since no condition matches its
+target) it gets ONE Comment (type Info) and counts as changed; a certificate changed or deleted between the select
+and the UPDATE matches nothing, gets no Comment, is not counted, and is printed as "not written" (review of TASKS-438,
+finding 4). The Comment:
 
     State set from <old> to <new> at the install (TASKS-438, decision 523); no release, no approval.
 
@@ -149,7 +153,7 @@ def count_query(found):
 
 
 def execute():
-	result = {"counts": {}, "changed": [], "listed": {}}
+	result = {"counts": {}, "changed": [], "listed": {}, "not_written": []}
 	found = groups()
 	if not found:
 		print(
@@ -189,6 +193,11 @@ def execute():
 				f"update `tab{doctype}` set `{field}` = %s where name = %s and {where}",
 				(target, row.name),
 			)
+			if frappe.db._cursor.rowcount != 1:
+				# changed (or deleted) since it was read: the UPDATE set nothing, so no Comment says it did
+				result["not_written"].append((doctype, row.name))
+				print(f"{NAME}: {doctype} {row.name}: changed since it was read; not written, no Comment")
+				continue
 			comment = frappe.get_doc(
 				{
 					"doctype": COMMENT,

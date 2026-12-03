@@ -47,6 +47,9 @@ class Site:
 				self.add(doctype, *row)
 		self.comment_table = comment_table
 		self.comments, self.writes, self.events, self.queries = [], [], [], []
+		# review of TASKS-438, finding 4: {(doctype, name): state} written by another session after the patch read its
+		# lists and before its first UPDATE (None: the row is deleted)
+		self.meanwhile, self.rowcount = {}, -1
 
 	def add(self, doctype, name, docstatus, state, filled_by=None, approved_by=None, lot=None):
 		values = {
@@ -70,7 +73,11 @@ class Site:
 	def namespace(self):
 		return types.SimpleNamespace(
 			db=types.SimpleNamespace(
-				table_exists=self.table_exists, has_column=self.has_column, sql=self.sql
+				table_exists=self.table_exists,
+				has_column=self.has_column,
+				sql=self.sql,
+				# the cursor's DB-API `rowcount` after the last statement (review of TASKS-438, finding 4)
+				_cursor=self,
 			),
 			get_doc=self.get_doc,
 		)
@@ -89,7 +96,16 @@ class Site:
 	def sql(self, query, values=None, as_dict=False):
 		self.queries.append(query)
 		assert "Batch AMB" not in query, "a lot record is read"
+		if query.lstrip().lower().startswith("update") and self.meanwhile:
+			for (doctype, name), state in self.meanwhile.items():
+				if state is None:
+					self.db.execute(f"delete from `tab{doctype}` where name = ?", (name,))
+				else:
+					field = patch.STATE_FIELD[doctype]
+					self.db.execute(f"update `tab{doctype}` set `{field}` = ? where name = ?", (state, name))
+			self.meanwhile = {}
 		cursor = self.db.execute(query.replace("%s", "?"), values or ())
+		self.rowcount = cursor.rowcount
 		if query.lstrip().lower().startswith("update"):
 			self.writes.append((query, values))
 			self.events.append(("write", values[1]))
@@ -288,6 +304,25 @@ class TestComments(unittest.TestCase):
 		for i in range(0, len(acts), 2):
 			self.assertEqual((acts[i][0], acts[i + 1][0]), ("write", "comment"))
 			self.assertEqual(acts[i][1], acts[i + 1][1])
+
+	def test_a_certificate_changed_after_it_was_read_gets_no_comment(self):
+		"""Review of TASKS-438, finding 4: its UPDATE matches nothing; no Comment says a state was set, and it is not
+		counted as changed. C-C (group (c)) was set to Certificate Shared by another session, C-D (group (d)) deleted."""
+		site = prod_like()
+		site.meanwhile = {("COA AMB", "C-C"): "Certificate Shared", ("COA AMB", "C-D"): None}
+		result, said = site.run()
+		commented = {(c["reference_doctype"], c["reference_name"]) for c in site.comments}
+		gone = {("COA AMB", "C-C"), ("COA AMB", "C-D")}
+		self.assertEqual(commented, set(TARGETS) - gone)
+		self.assertEqual({(d, n) for d, n, _o, _t in result["changed"]}, set(TARGETS) - gone)
+		self.assertEqual(sorted(result["not_written"]), sorted(gone))
+		self.assertEqual(site.state("COA AMB", "C-C"), "Certificate Shared")
+		self.assertIn(
+			"t438_certificate_states: COA AMB C-C: changed since it was read; not written, no Comment", said
+		)
+		self.assertTrue(
+			said[-1].startswith(f"t438_certificate_states: {len(TARGETS) - 2} certificates changed")
+		)
 
 	def test_without_the_comment_table_nothing_is_written(self):
 		site = prod_like()
