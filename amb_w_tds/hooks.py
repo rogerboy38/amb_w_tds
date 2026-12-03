@@ -237,6 +237,8 @@ doc_events = {
             "amb_w_tds.overrides.tds_product_specification.derive_form",
             # TASKS-422 item E: a grade row has no numeric limits and no formula
             "amb_w_tds.certificate_rules.refuse_limits_on_grade_rows",
+            # TASKS-428 item F.1: a Receipt specification has rows, and every row is a grade row
+            "amb_w_tds.receipt.refuse_receipt_rows_that_are_not_grade_rows",
         ],
         "before_save": [
             "amb_w_tds.overrides.tds_product_specification.propagate_flag_row_groups",

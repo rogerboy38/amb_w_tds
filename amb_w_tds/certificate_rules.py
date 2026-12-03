@@ -1407,6 +1407,47 @@ def refuse_limits_on_grade_rows(doc, method=None):
 			)
 
 
+# TASKS-428 item F.1 (decisions 474 and 476): the type of a specification, a Custom Field of this app
+# (`fixtures/custom_field.json` and `fixtures/custom_field_specification_type.json`). "Analysis" is the certificate of
+# a lot or a sub-lot, which sets the lot's quality status; "Receipt" is the receipt inspection (AFRP-051) of one
+# Container, which sets none (`amb_w_tds.receipt`). The readers live here, beside the rules that ask them; the
+# published reader is `amb_w_tds.receipt.specification_type`.
+SPECIFICATION_TYPE_FIELD = "custom_specification_type"
+ANALYSIS_SPECIFICATION, RECEIPT_SPECIFICATION = "Analysis", "Receipt"
+
+
+def specification_types(names):
+	"""TASKS-428 item F.1: {name: "Analysis" or "Receipt"} for every specification name in `names` (one name, or a
+	list; each name once; an empty name is not asked), in ONE read, without permissions. "Receipt" only when the
+	specification's `custom_specification_type` is exactly "Receipt"; an empty or NULL type, a specification that
+	does not exist and a site whose specifications have no such field (its fixture not arrived) give "Analysis",
+	the type of every specification made before this field. Names are matched as the database compares them."""
+	if isinstance(names, str):
+		names = [names]
+	asked = [name for name in dict.fromkeys(cstr(name) for name in names or []) if name]
+	types = dict.fromkeys(asked, ANALYSIS_SPECIFICATION)
+	if not asked or not frappe.get_meta(SPECIFICATION_DOCTYPE).has_field(SPECIFICATION_TYPE_FIELD):
+		return types
+	receipt = {
+		folded(row.get("name"))
+		for row in frappe.get_all(
+			SPECIFICATION_DOCTYPE,
+			filters={"name": ["in", asked]},
+			fields=["name", SPECIFICATION_TYPE_FIELD],
+		)
+		if cstr(row.get(SPECIFICATION_TYPE_FIELD)) == RECEIPT_SPECIFICATION
+	}
+	for name in asked:
+		if folded(name) in receipt:
+			types[name] = RECEIPT_SPECIFICATION
+	return types
+
+
+def specification_type(name):
+	"""TASKS-428 item F.1: "Receipt" or "Analysis" for one specification (`specification_types`)."""
+	return specification_types([name]).get(cstr(name), ANALYSIS_SPECIFICATION)
+
+
 # TASKS-425 item G.1 (decision 448): the grade mark of a certificate row is the specification's, checked on the
 # server at Review (the save that takes the certificate into Validated) and at the final approval.
 VALIDATED = "Validated"
