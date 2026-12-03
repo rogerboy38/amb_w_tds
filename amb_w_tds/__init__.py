@@ -1,5 +1,5 @@
 # amb_w_tds package
-__version__ = "13.12.41"
+__version__ = "13.12.42"
 
 #from . import __version__ as version
 

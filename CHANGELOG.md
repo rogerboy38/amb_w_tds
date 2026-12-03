@@ -1,5 +1,15 @@
 # Changelog
 
+## 13.12.42 — 2026-12
+
+**`bench --site <site> migrate`, once.** The model sync re-imports COA AMB, COA AMB2 and COA Filler (their JSON changed: the two certificates' `field_order` now names every field, and three file stamps; no column, label or property changes). Then the one new `[post_model_sync]` patch, `amb_w_tds.patches.t447_drop_shipped_field_order_setters`, deletes the stored Property Setters `COA AMB-main-field_order` and `COA AMB2-main-field_order` if they exist and clears the two DocTypes' cache; it prints each deleted setter with the list it held, or "nothing to delete", and a second run deletes nothing. The fixture sync runs after it (`frappe/migrate.py`: `run_schema_updates`, then `post_schema_updates` with `sync_fixtures`) and no longer holds those two setters, so nothing writes them back. No Python code other than the patch, no JavaScript and no translation changed: no restart or build is needed for this version, and migrate clears the cache itself. TASKS-447, items J.1, J.2 and J.3; commits `8ea6e77` (J.1), `1baa3b0` (J.2), `3285bce` (J.3).
+
+### Items J.1 and J.2: the certificates' layout is decided by their DocType JSON (decision 575)
+The Property Setter fixture no longer ships `COA AMB-main-field_order` and `COA AMB2-main-field_order`. Their lists left out fields the certificates have since gained (`work_order`, `filled_by`, `fillers_since_draft`, `fillers`, and on COA AMB `signed_by`), and the fixture sync wrote them, by name, over a layout saved on the site with "Customize Form" at every migrate. `coa_amb.json` and `coa_amb2.json` now name every field in `field_order` (the six SPC fields were missing there, though already last in `fields`); "Filled By (all)" stands beside "Filled By" in Product Information. A layout saved with "Customize Form" from now on is the site's own setter, which no fixture holds, so later migrates keep it. Tests: `tests/test_drop_field_order_setters_patch_447.py`.
+
+### Item J.3: COA Filler's file stamp
+`coa_filler.json` carries the time of its last real change (2026-12-02 18:50:37) instead of a later one.
+
 ## 13.12.41 — 2026-12
 
 **No migrate: no patch, no DocType, no fixture changed.** A backend restart (web + workers: Python code changed) and `bench --site <site> clear-cache` (the Spanish translations changed). No JavaScript changed, so no build. TASKS-446, items B.4, B.6 and B.7 of the certificates app; commits `838a4060` (B.4), `20b0e9de` (B.6), `2d6e8b03` (B.7).
