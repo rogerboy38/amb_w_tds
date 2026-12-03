@@ -503,7 +503,8 @@ class TestTheAppsOwnCalls(unittest.TestCase):
 				api.for_action("COA AMB", "COA-1", "Submit for Sales Approval"),
 				{"kind": None, "action": "Submit for Sales Approval"},
 			)
-			e.doc.check_permission.assert_called_with("read")
+			# TASKS-444 item N5: read is asked of the certificate, by the framework's question, without a message
+			self.assertEqual(e.doc.messages, [])
 
 	def test_a_user_who_is_not_restricted_is_told_what_was_told_before(self):
 		with Endpoint(stored("COA AMB", "Approved"), roles=(*SALES, "Quality User")) as e:

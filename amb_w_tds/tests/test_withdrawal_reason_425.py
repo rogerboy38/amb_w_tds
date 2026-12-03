@@ -372,6 +372,10 @@ def framework_has_permission(doctype, ptype="read", doc=None, user=None, *, prin
 	return held
 
 
+# TASKS-444 item A1: a lot record that does not exist (`Endpoint.lot_read`)
+MISSING = object()
+
+
 def stored(doctype, state, docstatus=0, lot="LOT-1", name="COA-1"):
 	d = types.SimpleNamespace(doctype=doctype, name=name, docstatus=docstatus, batch_reference=lot)
 	setattr(d, rules.STATE_FIELD[doctype], state)
@@ -428,6 +432,26 @@ class Endpoint:
 		self.items = {}
 		self.preview, self.lot_app, self.standing = preview, lot_app, list(standing)
 		self.gave = (rules.RELEASED, "Passed")
+		# TASKS-444 item A1 (decision 558): may the user read the lot record? True, False, or MISSING (the lot record
+		# does not exist: the framework raises, after its "not found" message); every lot asked is recorded
+		self.lot_read, self.lots_asked = True, []
+
+	def has_permission(self, doctype=None, ptype="read", doc=None, user=None, throw=False, **kw):
+		"""`frappe.has_permission` as `release_preview` asks it of the lot record (TASKS-444 item A1)."""
+		assert (doctype, ptype, user, throw) == (rules.LOT_DOCTYPE, "read", None, False), (
+			doctype,
+			ptype,
+			throw,
+		)
+		self.lots_asked.append(doc)
+		if self.lot_read is MISSING:
+			self.doc.messages.append({"message": f"Batch AMB {doc} not found"})
+			raise frappe.DoesNotExistError
+		return self.lot_read
+
+	def clear_last_message(self):
+		if self.doc.messages:
+			self.doc.messages.pop()
 
 	def preview_withdrawal(self, certificate_doctype, certificate, lot, standing=None):
 		self.asked.append((certificate_doctype, certificate, lot, standing))
@@ -465,7 +489,10 @@ class Endpoint:
 			# site run of TASKS-426 (item F.3): the framework's own permission function, and the message log
 			permissions=types.SimpleNamespace(has_permission=framework_has_permission),
 			message_log=self.doc.messages,
-			clear_last_message=mock.Mock(),
+			clear_last_message=mock.Mock(side_effect=self.clear_last_message),
+			# TASKS-444 items A1 and N5 (decision 558, 560)
+			has_permission=self.has_permission,
+			DoesNotExistError=frappe.DoesNotExistError,
 			log_error=mock.Mock(),
 			get_traceback=lambda: "the traceback",
 			whitelist=frappe.whitelist,
@@ -547,7 +574,9 @@ class TestWhatTheDialogIsTold(unittest.TestCase):
 					),
 					("LOT-1", "Pending", PREVIEW["outcome"], True, None),
 				)
-				e.doc.check_permission.assert_called_with("read")
+				# TASKS-444 item N5: read is asked of the certificate without the framework's message
+				self.assertEqual(e.doc.messages, [])
+				self.assertEqual(e.lots_asked, ["LOT-1"])  # TASKS-444 item A1: and of its lot
 
 	def test_a_certificate_without_a_lot_asks_the_lot_app_nothing(self):
 		with Endpoint(stored("COA AMB2", "Approved", lot=None)) as e:
@@ -644,7 +673,9 @@ class TestWhatTheDialogIsTold(unittest.TestCase):
 
 	def test_only_a_certificate_the_user_may_read(self):
 		with Endpoint(stored("COA AMB2", "Approved")) as e:
-			e.doc.check_permission.side_effect = frappe.PermissionError("no read")
+			e.doc.permissions = (
+				set()
+			)  # TASKS-444 item N5: read is judged by the framework's permission question
 			for call in (
 				lambda: api.for_action("COA AMB2", "COA-1", "Reject"),
 				lambda: api.withdrawal("COA AMB2", "COA-1"),

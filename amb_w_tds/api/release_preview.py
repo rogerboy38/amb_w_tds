@@ -27,13 +27,57 @@ APPROVAL = "approval"
 PREVIEW_APPROVAL = "preview_approval"
 
 
+def not_readable_certificate(doctype, name):
+	"""TASKS-444 item N5 (decision 560): the one sentence for a certificate name the user may not read AND for one
+	that does not exist. It is true in both cases, so it says nothing about which one it is."""
+	return _("{0} {1}: your user may not read this certificate, or it does not exist.").format(
+		_(doctype), name
+	)
+
+
 def _certificate(doctype, name):
-	"""The stored certificate, for a user who may read it. Only the two certificate types are served."""
+	"""The stored certificate, for a user who may read it. Only the two certificate types are served.
+
+	TASKS-444 item N5 (decision 560): read is judged before anything is said about the name. A name the user may not
+	read and a name that does not exist get the same answer: a PermissionError with `not_readable_certificate`'s
+	sentence, and nothing else in the message log (the framework's "not found" message is taken back; the read is
+	asked without the framework's own message, `holds`). Before, a name that did not exist was answered "not found"
+	and one that existed "No permission", which told a user who may read neither which names exist."""
 	if doctype not in rules.STATE_FIELD:
 		frappe.throw(_("{0} is not a certificate.").format(doctype), title=_("Certificate"))
-	doc = frappe.get_doc(doctype, name)
-	doc.check_permission("read")
+	try:
+		doc = frappe.get_doc(doctype, name)
+	except frappe.DoesNotExistError:
+		frappe.clear_last_message()  # the framework's "not found" message
+		doc = None
+	if doc is None or not holds(doc, "read"):
+		# escaped: the desk shows a thrown message as markup, and the name is the caller's
+		frappe.throw(
+			escape_html(not_readable_certificate(doctype, name)),
+			frappe.PermissionError,
+			title=_("Not permitted"),
+		)
 	return doc
+
+
+def lot_not_readable(lot):
+	"""TASKS-444 item A1 (decision 558): None when the user may read lot record `lot` (or no lot is named), else the
+	sentence the previews answer in place of what the lot app would list. Asked as the letter rules,
+	`frappe.has_permission("Batch AMB", "read", lot)`, which prints no message of its own (it prints only with
+	`throw`). A lot record that does not exist gets the same sentence (its "not found" message is taken back): the
+	preview says nothing about which lot names exist."""
+	if not lot:
+		return None
+	try:
+		readable = frappe.has_permission(rules.LOT_DOCTYPE, "read", lot)
+	except frappe.DoesNotExistError:
+		frappe.clear_last_message()
+		readable = False
+	if readable:
+		return None
+	return _("Your user may not read lot record {0}, so this dialog cannot show what changes there.").format(
+		lot
+	)
 
 
 def _workflow(doctype):
@@ -239,15 +283,24 @@ def withdrawal(doctype, name):
 
 	TASKS-438 item E.5 (decision 528): `effect` is what the withdrawal does to the lot record, in the server's own
 	words (`certificate_rules.withdrawal_effect`: "it takes the release away from lot record …" only when this
-	certificate released it), and `released` says whether it did."""
+	certificate released it), and `released` says whether it did.
+
+	TASKS-444 item A1 (decision 558): a user who may not read the lot record gets `lot_not_readable`, the sentence
+	that says so, and nothing read from the lot: no records, levels or statuses, and `effect` and `released` None
+	(both are read from the lot record's own release fields). The lot app is not asked. The server's refusals of the
+	withdrawal itself are not changed by this."""
 	doc = _certificate(doctype, name)
 	lot = doc.get("batch_reference")
+	hidden = lot_not_readable(lot)
+	if hidden:
+		return dict(_answer(doc, lot, NO_LOT), lot_not_readable=hidden, effect=None, released=None)
 	asked = NO_LOT
 	if lot:
 		standing = rules.standing_certificates(lot, doc.doctype, doc.name)
 		asked = _lot_preview(PREVIEW_WITHDRAWAL, doc.doctype, doc.name, lot, standing=standing)
 	return dict(
 		_answer(doc, lot, asked),
+		lot_not_readable=None,
 		effect=rules.withdrawal_effect(doc, lot),
 		released=rules.what_it_gave(doc, lot)[0] == rules.RELEASED,
 	)
@@ -288,17 +341,23 @@ def approval(doctype, name):
 	recorded on the certificate or no stock Batch is linked to its lot record or below it, `refused` is the server's
 	own sentence (`certificate_rules.approval_refused_for`, the function the approval's refusals read their text
 	from) and `refused_by` is "certificate"; the lot app is then not asked. A refusal of the lot app's preview has
-	`refused_by` "lot app". The forms then show the sentence and Close only (decision 492)."""
+	`refused_by` "lot app". The forms then show the sentence and Close only (decision 492).
+
+	TASKS-444 item A1 (decision 558): a user who may not read the lot record gets `lot_not_readable`, the sentence
+	that says so, and nothing read from the lot: no records, no `becomes` or `outcome`, no `lot_items`, and
+	`by_result` None (it is what the lot would become). The lot app is not asked. The certificate's own facts are
+	answered as before: its product, result, Held rows and its own refusal (`refused`, `refused_by` "certificate")."""
 	doc = _certificate(doctype, name)
 	lot = doc.get("batch_reference")
 	result = doc.get("overall_result")
 	held = rules.held_rows(doc)
 	mapped = rules.RESULT_TO_LOT_STATUS.get(result)
+	hidden = lot_not_readable(lot)
 	asked = NO_LOT
 	refused = rules.approval_refused_for(doc)
 	if refused:
 		asked = {"available": True, "preview": {}, "refused": refused}
-	elif lot and not held and mapped:
+	elif lot and not held and mapped and not hidden:
 		others = rules.standing_certificates(lot, doc.doctype, doc.name)
 		asked = _lot_preview(PREVIEW_APPROVAL, doc.doctype, doc.name, lot, result, others=others)
 	answer = _answer(doc, lot, asked)
@@ -306,10 +365,11 @@ def approval(doctype, name):
 		refused_by=(REFUSED_BY_CERTIFICATE if refused else REFUSED_BY_LOT_APP) if answer["refused"] else None,
 		product=doc.get("product_item") or None,
 		product_name=product_name(doc),
-		lot_items=(rules.lot_items(lot) or []) if lot else [],
+		lot_items=(rules.lot_items(lot) or []) if (lot and not hidden) else [],
 		held_rows=held,
 		result=result or None,
-		by_result=mapped if (lot and not held) else None,
+		by_result=mapped if (lot and not held and not hidden) else None,
+		lot_not_readable=hidden,
 	)
 	return answer
 

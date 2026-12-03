@@ -150,7 +150,8 @@ class TestWhatTheConfirmationIsTold(unittest.TestCase):
 				)
 				self.assertEqual((answer["becomes"], answer["outcome"]), ("Passed", PASSED["outcome"]))
 				self.assertEqual(answer["records"], PASSED["records"])
-				e.doc.check_permission.assert_called_with("read")
+				# TASKS-444 items N5 and A1: read is asked of the certificate (without a message) and of its lot
+				self.assertEqual((e.doc.messages, e.lots_asked), ([], ["LOT-1"]))
 
 	def named(self, doctype, items, item_name="", product="ITEM-1"):
 		"""The answer's `product_name` for a certificate of `product` whose own `item_name` is `item_name`, on a
@@ -557,6 +558,8 @@ class TestTheConfirmationSaysWhatTheApprovalThenWrites(unittest.TestCase):
 		with (
 			live.running(both_apps.APPROVER),
 			mock.patch.object(api, "_certificate", lambda dt, n: certificate),
+			# TASKS-444 item A1: the approver may read the lot record (the read has its own tests: test_previews_read_the_lot_444)
+			mock.patch.object(api, "lot_not_readable", lambda lot: None),
 			mock.patch.object(rules, "lot_items", lambda lot: ["ITEM-1"]),
 			mock.patch.object(rules, "lot_batches_or_reason", linked_batch),
 			# TASKS-426 item H.1: the Item is not read here (no site); the product's name is not this test's subject

@@ -532,10 +532,16 @@ function withdrawal_lines(doctype, name, action, preview) {
     const esc = frappe.utils.escape_html;
     // TASKS-438 item E.5 (decision 528): what the action does to the lot record, in the server's words
     // (`certificate_rules.withdrawal_effect`): "takes the release away" only when this certificate released it
-    const lines = [__('"{0}" on {1} {2}: {3}.', [__(action), __(doctype), esc(name), esc(preview.effect)])];
+    // TASKS-444 item A1 (decision 558): a user who may not read the lot record is told so, in the server's sentence
+    // (`lot_not_readable`), and nothing of the lot is shown; the reason is asked and the action offered as before
+    const lines = preview.lot_not_readable
+        ? [__('"{0}" on {1} {2}.', [__(action), __(doctype), esc(name)])]
+        : [__('"{0}" on {1} {2}: {3}.', [__(action), __(doctype), esc(name), esc(preview.effect)])];
     const records = preview.records || [];
     if (!preview.lot) {
         lines.push(__('This certificate names no lot record: no lot record changes. A reason is still required.'));
+    } else if (preview.lot_not_readable) {
+        lines.push(esc(preview.lot_not_readable));
     } else if (preview.refused) {
         lines.push(__('The lot app refuses this action for lot record {0}: {1}', [esc(preview.lot), esc(preview.refused)]));
     } else if (!preview.available) {
@@ -670,6 +676,15 @@ function approval_lines(doctype, name, preview) {
         return lines;
     }
     lines.push(__('Lot: {0}', [esc(preview.lot)]));
+    if (preview.lot_not_readable) {
+        // TASKS-444 item A1 (decision 558): the server's sentence; nothing of the lot is shown (no item, no status).
+        // The certificate's own Held rows are still shown, and the question is asked as before.
+        lines.push(esc(preview.lot_not_readable));
+        if (held.length) {
+            lines.push(__('Nothing changes on lot {0}: these rows are graded Held: {1}. The approval is refused while a row is Held, and the lot stays as it is.', [esc(preview.lot), held.map(esc).join(', ')]));
+        }
+        return lines;
+    }
     if (!items.length) {
         lines.push(__('Item of the lot: none is named on the lot record.'));
     } else if (items.length === 1) {
