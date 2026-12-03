@@ -1,5 +1,18 @@
 # Changelog
 
+## 13.12.41 — 2026-12
+
+**No migrate: no patch, no DocType, no fixture changed.** A backend restart (web + workers: Python code changed) and `bench --site <site> clear-cache` (the Spanish translations changed). No JavaScript changed, so no build. TASKS-446, items B.4, B.6 and B.7 of the certificates app; commits `838a4060` (B.4), `20b0e9de` (B.6), `2d6e8b03` (B.7).
+
+### Item B.4: an unreadable source of a Duplicate answers as a missing one (decision 570)
+`duplicate_coa` of COA AMB and COA AMB2 reads its source through the release previews' quiet read (`release_preview._certificate`). A source the user may not read and a source that does not exist get the same answer: a permission refusal with "{0} {1}: your user may not read this certificate, or it does not exist.", and nothing else in the response's message log. Nothing is copied, inserted or logged; a reader copies as before. Tests: `tests/test_duplicate_n5_real_framework_446.py`.
+
+### Item B.6: the generic sentence for a user who may not read the lot record (decision 572)
+The final approval's refusal for want of stock Batches (the approval itself and the preview's `refused`) and the refusal of a withdrawal without a reason (the save of a Reject and the cancel, on every path) tell a user who may not read the certificate's lot record, or when that record does not exist, only "{0} {1} cannot be approved for a reason on lot record {2}, which your user may not read." or "{0} {1} cannot be withdrawn for a reason on lot record {2}, which your user may not read.", with no fact of the lot record and no framework message beside it. A user who may read the lot record gets the full sentence, as before. Spanish rows. Tests: `tests/test_generic_refusals_for_non_readers_446.py`.
+
+### Item B.7: the batch announcements list only lot records the user may read (decision 573 a)
+`amb_w_tds.api.batch_api.get_running_batch_announcements` reads the lot records with the framework's permission-aware list query (`frappe.get_list`) instead of `frappe.get_all`; a user who may read no lot record gets an empty answer, with no message and no Error Log. `amb_w_tds.amb_w_tds.api.batch_api.get_running_batch_announcements` keeps an announcement that names a lot record only when the user may read that record. Nothing else in either answer changes. Neither method has a caller in this app's code; the Production Monitor widget calls the lot app's own method. Tests: `tests/test_widget_lists_only_readable_lots_446.py`.
+
 ## 13.12.40 — 2026-12
 
 **No migrate: no patch, no DocType, no fixture changed.** A backend restart (web + workers: Python code changed) and `bench --site <site> clear-cache` (the two certificate form scripts and the Spanish translations changed). There is no 13.12.39 entry here: that number belongs to another branch (TASKS-428). TASKS-444, items A1, A2, N1 and N5; commits `4babfc44` (A2), `85dc2ae9` (N1), `9d4ad7e0` (A1 and N5), `d0abdb84` (A1 and N5, after the second read).
