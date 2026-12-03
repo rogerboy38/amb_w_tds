@@ -130,4 +130,4 @@
 "Your user may not read lot record {0}, so this dialog cannot show what changes there.","Su usuario no puede leer el registro de lote {0}, así que este diálogo no puede mostrar lo que cambia allí.",""
 """{0}"" on {1} {2}.","""{0}"" en {1} {2}.",""
 "{0} {1} cannot be approved for a reason on lot record {2}, which your user may not read.","{0} {1} no se puede aprobar por un motivo en el registro de lote {2}, que su usuario no puede leer.",""
-"{0} {1} cannot be withdrawn for a reason on lot record {2}, which your user may not read.","{0} {1} no se puede retirar por un motivo en el registro de lote {2}, que su usuario no puede leer.",""
+"{0} {1} cannot be withdrawn without a reason. A reason is required, and the lot record {2} cannot be shown to your user.","{0} {1} no se puede retirar sin un motivo. Se requiere un motivo, y el registro de lote {2} no se puede mostrar a su usuario.",""

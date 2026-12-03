@@ -2022,13 +2022,16 @@ def refuse_withdrawal_without_reason(doc, lot):
 
 	TASKS-446 item B.6 (decision 572): that message names facts of the lot record (whether this certificate released
 	it, the status it has from it). A user who may not read the lot record (`lot_hidden`) is told only that the
-	certificate cannot be withdrawn for a reason on that record; `withdrawal_effect` is then not read. A reader
-	gets the full sentence, as before."""
+	certificate cannot be withdrawn without a reason and that the lot record cannot be shown to the user;
+	`withdrawal_effect` is then not read. A reader gets the full sentence, as before.
+
+	TASKS-448 item C.5 (decision 582 a): the non-reader's sentence says that a reason is needed (before, only the
+	title said so)."""
 	reason = withdrawal_reason(doc)
 	if not reason and lot_hidden(lot):
 		frappe.throw(
 			_(
-				"{0} {1} cannot be withdrawn for a reason on lot record {2}, which your user may not read."
+				"{0} {1} cannot be withdrawn without a reason. A reason is required, and the lot record {2} cannot be shown to your user."
 			).format(_(doc.doctype), doc.name or "", lot),
 			title=_("Reason required"),
 		)

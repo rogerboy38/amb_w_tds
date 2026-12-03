@@ -6,9 +6,10 @@ shares, and the lot record's Batches).
 
 For a user who may not read the lot record (or a lot record that does not exist), the approval's no-Batch refusal
 (the approval itself, `approvable_lot_batches`, and `approval_refused_for`, also through the preview the desk asks
-over REST) and the withdrawal's refusal without a reason say only "{doctype} {name} cannot be approved / withdrawn
-for a reason on lot record {lot}, which your user may not read.", with no lot fact and no framework message beside
-it, both certificate types. A reader gets the full sentence."""
+over REST) says only "{doctype} {name} cannot be approved for a reason on lot record {lot}, which your user may not
+read.", and the withdrawal's refusal without a reason only "{doctype} {name} cannot be withdrawn without a reason. A
+reason is required, and the lot record {lot} cannot be shown to your user." (TASKS-448 item C.5, decision 582 a),
+with no lot fact and no framework message beside it, both certificate types. A reader gets the full sentence."""
 
 import unittest
 from unittest import mock
@@ -32,6 +33,11 @@ EFFECT = "it takes the release away from lot record LOT-1"
 
 
 def generic(doctype, verb):
+	if verb == "withdrawn":  # TASKS-448 item C.5 (decision 582 a): the sentence says a reason is needed
+		return (
+			f"{doctype} COA-1 cannot be withdrawn without a reason. A reason is required, and the lot record LOT-1"
+			" cannot be shown to your user."
+		)
 	return f"{doctype} COA-1 cannot be {verb} for a reason on lot record LOT-1, which your user may not read."
 
 
