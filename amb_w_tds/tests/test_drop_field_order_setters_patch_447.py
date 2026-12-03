@@ -17,7 +17,7 @@ PKG = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DOCTYPE_DIR = os.path.join(PKG, "amb_w_tds", "doctype")
 PATCH_LINE = "amb_w_tds.patches.t447_drop_shipped_field_order_setters"
 # the certificate DocTypes whose layout the DocType JSON alone decides (decision 575)
-JSON_DECIDES = {"COA AMB": "coa_amb"}
+JSON_DECIDES = {"COA AMB": "coa_amb", "COA AMB2": "coa_amb2"}
 BREAKS = ("Section Break", "Tab Break")
 
 

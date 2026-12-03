@@ -71,7 +71,13 @@
   "autorizacion",
   "column_break_approval",
   "custom_version",
-  "amended_from"
+  "amended_from",
+  "spc_quality_section",
+  "spc_parameters",
+  "spc_compliance_score",
+  "statistical_analysis",
+  "cpk_value",
+  "ppk_value"
  ],
  "fields": [
   {
@@ -449,7 +455,7 @@
  "max_attachments": 0,
  "menu_index": null,
  "migration_hash": null,
- "modified": "2026-12-02 12:00:00.000000",
+ "modified": "2026-12-03 13:46:36.000000",
  "module": "Amb W Tds",
  "name": "COA AMB2",
  "naming_rule": "By \"Naming Series\" field",

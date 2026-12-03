@@ -30,7 +30,7 @@ NAME = "t447_drop_shipped_field_order_setters"
 DOCTYPE = "Property Setter"
 PROPERTY = "field_order"
 # (stored name, DocType) of every field-order setter this app shipped and no longer ships
-SETTERS = (("COA AMB-main-field_order", "COA AMB"),)
+SETTERS = (("COA AMB-main-field_order", "COA AMB"), ("COA AMB2-main-field_order", "COA AMB2"))
 
 
 def execute():
