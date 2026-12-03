@@ -8,7 +8,11 @@ Three posts, one text each (`text_of`):
 - a LOT RELEASE: the final approval of a certificate (either type) that names a lot record: the lot record, its
   quality status after the lot app wrote it, the certificate, and who approved AS A ROLE;
 - a WITHDRAWAL: the Reject of an Approved certificate (either type) or the cancel of a shared COA AMB that names a
-  lot record: the lot record, its status after, the certificate, and who withdrew as a role.
+  lot record: the lot record, its status after, the certificate, and who withdrew as a role. It says "after the
+  release by … was withdrawn" only when this certificate had released that record; otherwise that it had not, and
+  either that the withdrawal did not change the record's status or which status from this certificate was taken
+  away (review of TASKS-438, finding 1: the same decision as the withdrawal's other texts, item E.5,
+  `certificate_rules.what_it_gave`, read before the lot app wrote: `withdrawal_found`).
 
 No post names a person: neither a user id nor a full name is read. The withdrawal's reason is not in the post (a
 reason is free text and may name somebody); it is in the certificate's history and in the lot's.
@@ -142,9 +146,23 @@ def product_name(doc):
 	return named or doc.get("item_name") or None
 
 
+def withdrawal_found(doc, lot):
+	"""-> (gave, status): what lot record `lot` said of this certificate when the withdrawal found it
+	(`certificate_rules.what_it_gave`: RELEASED, DECIDED or None, and the record's status from this certificate).
+	This runs after the lot app wrote the record, which no longer names the certificate then; so it is the answer
+	the withdrawal read BEFORE the lot app wrote, kept on the document by `certificate_rules.keep_withdrawal_reason`
+	(the read the Comment's text comes from). When this save kept none for that lot record (the lot app was not
+	called by it, so the record is as the withdrawal found it), the record is read now. Reads only."""
+	kept = getattr(doc, "_withdrawal_gave", None)
+	if kept and kept[0] == lot:
+		return kept[1], kept[2]
+	return rules.what_it_gave(doc, lot)
+
+
 def facts_of(kind, doc, lot=None):
-	"""What a post says, as plain values (they travel to the job). Reads only."""
-	return {
+	"""What a post says, as plain values (they travel to the job). Reads only. A withdrawal also carries `gave` and
+	`gave_status` (`withdrawal_found`), decided here in the request, not in the job."""
+	facts = {
 		"kind": kind,
 		"doctype": doc.doctype,
 		"name": doc.name,
@@ -158,6 +176,10 @@ def facts_of(kind, doc, lot=None):
 		# to the job); None when the certificate records none
 		"approval_date": cstr(doc.get("approval_date")) or None,
 	}
+	if kind == WITHDRAWN:
+		gave, status = withdrawal_found(doc, lot)
+		facts.update(gave=gave or None, gave_status=cstr(status) or None)
+	return facts
 
 
 def post(kind, doc, lot=None):
@@ -352,8 +374,20 @@ def text_of(facts, lang=None):
 		return t(
 			"Lot record {0}: quality status {1}, by the approval of {2} (result {3}). Approved by the role {4}."
 		).format(lot, status, certificate, result, role)
+	# Review of TASKS-438, finding 1: "after the release … was withdrawn" only when this certificate released the
+	# record (`gave`, decided in the request). A job queued by the version before carries no `gave`: its text is the
+	# one that version would have sent.
+	gave = facts.get("gave", rules.RELEASED)
+	if gave == rules.RELEASED:
+		return t(
+			"Lot record {0}: quality status {1}, after the release by {2} was withdrawn. Withdrawn by the role {3}."
+		).format(lot, status, certificate, role)
+	if gave == rules.DECIDED:
+		return t(
+			"Lot record {0}: quality status {1}; {2} was withdrawn. It had not released this lot record: the status {3} the record had from it was taken away. Withdrawn by the role {4}."
+		).format(lot, status, certificate, v(t(facts.get("gave_status") or "Pending")), role)
 	return t(
-		"Lot record {0}: quality status {1}, after the release by {2} was withdrawn. Withdrawn by the role {3}."
+		"Lot record {0}: quality status {1}; {2} was withdrawn. It had not released this lot record, so this withdrawal did not change its status. Withdrawn by the role {3}."
 	).format(lot, status, certificate, role)
 
 

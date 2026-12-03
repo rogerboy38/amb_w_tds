@@ -3,7 +3,7 @@
 
 The share post (`certificate_posts.text_of`, kind SHARED) gets one more paragraph, "Release date: <the certificate's
 approval date in the site's date format>", "Fecha de liberación: …" in Spanish, and "not recorded" when the
-certificate records no approval date. The lot release and withdrawal posts are unchanged. The date format is the
+certificate records no approval date. The lot release and withdrawal posts get no date. The date format is the
 framework's (`frappe.utils.formatdate`); here a stand-in for a site whose format is dd/mm/yyyy."""
 
 import csv
@@ -79,7 +79,7 @@ class TestTheShareText(unittest.TestCase):
 		formatted.assert_called_once_with("2026-11-30")
 		self.assertTrue(shown.endswith("<p>Release date: &lt;30.11.2026&gt;</p>"))  # escaped as every value
 
-	def test_the_lot_posts_are_unchanged(self):
+	def test_the_lot_posts_get_no_date(self):
 		for kind in (posts.RELEASED, posts.WITHDRAWN):
 			shown = text(kind, approval_date="2026-11-30", status="Passed", role="Quality Manager")
 			self.assertNotIn("Release date", shown)

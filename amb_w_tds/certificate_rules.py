@@ -1949,10 +1949,11 @@ def what_it_gave(doc, lot):
 	return DECIDED, status
 
 
-def withdrawal_effect(doc, lot, done=False):
+def withdrawal_effect(doc, lot, done=False, gave=None):
 	"""What the withdrawal of this certificate does to its lot record, as a sentence part: before the action (the
 	refusal without a reason, the form's dialog), or, with `done`, as it was done (the Comment that keeps the reason;
-	written before the lot app writes, so the record is read as the withdrawal found it)."""
+	written before the lot app writes, so the record is read as the withdrawal found it). `gave`: what
+	`what_it_gave` answered, when the caller has read it already (`keep_withdrawal_reason`); else it is read here."""
 	if not lot:
 		if done:
 			return _(
@@ -1961,7 +1962,7 @@ def withdrawal_effect(doc, lot, done=False):
 		return _(
 			"it withdraws the approval of a certificate that names no lot record (no lot record changes)"
 		)
-	gave, status = what_it_gave(doc, lot)
+	gave, status = gave if gave is not None else what_it_gave(doc, lot)
 	if gave == RELEASED:
 		if done:
 			return _("the release was taken away from lot record {0}").format(lot)
@@ -2014,8 +2015,15 @@ def refuse_leaving_approved_without_reason(doc):
 
 def keep_withdrawal_reason(doc, reason, lot):
 	"""The reason, kept on the certificate: an Info Comment in its timeline, in the transaction of the withdrawal,
-	with what the withdrawal did to the lot record (`withdrawal_effect`, TASKS-438 item E.5)."""
-	effect = withdrawal_effect(doc, lot, done=True)
+	with what the withdrawal did to the lot record (`withdrawal_effect`, TASKS-438 item E.5).
+
+	Review of TASKS-438, finding 1: what the record said of this certificate before the lot app writes it
+	(`what_it_gave`, read ONCE here) is also kept on the document as `_withdrawal_gave` = (lot, gave, status), for
+	the withdrawal's Raven post (`certificate_posts.facts_of`), which runs after the lot app wrote the record and so
+	cannot read it any more. The Comment and the post say the same thing from the same read."""
+	gave = what_it_gave(doc, lot)
+	doc._withdrawal_gave = (lot, *gave)
+	effect = withdrawal_effect(doc, lot, done=True, gave=gave)
 	doc.add_comment(
 		"Info",
 		_("{0} {1}: {2}. Reason: {3}").format(

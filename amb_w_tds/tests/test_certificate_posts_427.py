@@ -5,6 +5,7 @@ The module is run as the framework runs it: its doc events with the document (th
 commit), then the stand-in site commits and runs the job (`certificate_posts.send`), which finds the channel and
 the bot and sends through the bot's `send_message`."""
 
+import contextlib
 import csv
 import importlib
 import inspect
@@ -116,6 +117,7 @@ class Site:
 		self.channels = {"raven-quality": "quality", "raven-sales": "sales", "raven-other": "other"}
 		self.bots = {"quality-bot": Bot("quality-bot"), "site-bot": Bot("site-bot")}
 		self.lot_status = {"LOT-1": "Passed"}
+		self.gave = {"LOT-0": (rules.RELEASED, "Passed"), "LOT-1": (rules.RELEASED, "Passed")}
 		self.item_names = {"P-0307": "Powder 200X"}
 		self.callbacks, self.jobs, self.lines = [], [], []
 		self.log_error, self.msgprint, self.throw = mock.Mock(), mock.Mock(), mock.Mock()
@@ -199,9 +201,19 @@ class Site:
 		return types.SimpleNamespace(error=self.lines.append)
 
 	# what the tests do
+	@contextlib.contextmanager
 	def running(self):
 		# TASKS-438 item E.6: the site's date format, here day/month/year
-		return mock.patch.multiple(posts, frappe=self, _=lambda text, lang=None: text, formatdate=site_date)
+		with (
+			mock.patch.multiple(posts, frappe=self, _=lambda text, lang=None: text, formatdate=site_date),
+			# review of TASKS-438, finding 1: what the lot record says of the certificate, when the withdrawal kept
+			# no answer of its own on the document (`posts.withdrawal_found`); here, it had released it
+			mock.patch.object(rules, "what_it_gave", self.what_it_gave),
+		):
+			yield
+
+	def what_it_gave(self, doc, lot):
+		return self.gave.get(lot, (None, None)) if lot else (None, None)
 
 	def event(self, name, doc):
 		with self.running():
