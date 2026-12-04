@@ -22,7 +22,7 @@ import shutil
 import subprocess
 import types
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from unittest import mock
 
 import frappe
@@ -48,10 +48,46 @@ def _throw(msg, *a, **k):
 	raise (exc if isinstance(exc, type) and issubclass(exc, Exception) else frappe.ValidationError)(msg)
 
 
+@contextmanager
+def a_lot_reader(asked=None):
+	"""TASKS-453 item F.6 (602, N1): the user may read the lot record, asked without a site.
+
+	Since TASKS-444 item A1 and TASKS-446 item B.6 the refusal without a reason (`lot_hidden`) and the withdrawal
+	preview (`api.withdrawal`) first ask, through `release_preview.lot_not_readable`, whether the user may read the
+	lot record: `frappe.has_permission(LOT_DOCTYPE, "read", lot)` inside `messages_taken_back`, which notes the
+	length of `frappe.message_log` (the response's log, kept on `frappe.local`). Without a site `frappe.local` holds
+	no log and the real permission question needs the database. So, for the time of the block:
+	- `frappe.has_permission` answers True, and only the question `lot_not_readable` asks (the lot doctype, read,
+	  the session's user, no throw; any other question fails the test): these tests are about a user who may read
+	  the lot record, the one who gets the full sentence with the record's facts, as every user did at 147aee2c
+	  before the lot was asked about. The user who may not read it has its own tests with Frappe's real permission
+	  code (`test_generic_refusals_for_non_readers_446`, `test_withdrawal_sentence_says_reason_448`).
+	- `frappe.local.message_log` is a new, empty log (the log of a response that has printed nothing yet).
+	Every lot asked is added to `asked`. The real `lot_hidden`, `lot_not_readable` and `messages_taken_back` run."""
+	asked = [] if asked is None else asked
+
+	def has_permission(doctype=None, ptype="read", doc=None, user=None, throw=False, **kw):
+		assert (doctype, ptype, user, throw, kw) == (rules.LOT_DOCTYPE, "read", None, False, {}), (
+			doctype,
+			ptype,
+			user,
+			throw,
+			kw,
+		)
+		asked.append(doc)
+		return True
+
+	with (
+		mock.patch.object(frappe, "has_permission", has_permission),
+		mock.patch.object(frappe.local, "message_log", [], create=True),
+	):
+		yield asked
+
+
 def run(doc, steps, reason=None, **kw):
 	"""Run `steps` (method names) of `doc` in the stand-in site of `test_release_at_approved_b3`, WITHOUT the reason
-	that site gives older tests; `reason`, when given, is given the way the endpoint gives it.
-	-> (the refusal or None, the site)."""
+	that site gives older tests; `reason`, when given, is given the way the endpoint gives it. The user may read the
+	lot record (`a_lot_reader`, TASKS-453 item F.6). -> (the refusal or None, the site)."""
 	doc.add_comment = mock.Mock()
 	given = (
 		rules.withdrawal_reason_given(doc.doctype, doc.name, reason) if reason is not None else nullcontext()
@@ -63,6 +99,7 @@ def run(doc, steps, reason=None, **kw):
 		try:
 			with (
 				given,
+				a_lot_reader(),
 				mock.patch.object(amb2, "refuse_taking_rows_of_approved", lambda d: None),
 				mock.patch.object(amb.frappe, "msgprint", mock.Mock()),
 			):
@@ -1241,8 +1278,10 @@ class TestTheRejectThroughBothApps(unittest.TestCase):
 				with (
 					live.running(both_apps.APPROVER),
 					mock.patch.object(api, "_certificate", lambda dt, n: certificate),
+					a_lot_reader() as lots_asked,  # TASKS-453 item F.6: the approver may read the lot record
 				):
 					answer = api.withdrawal("COA AMB2", "COA2-1")
+				self.assertEqual(lots_asked, ["LOT"])
 				before = {name: table.state(name) for name in table.rows}
 				self.assertEqual(answer["available"], True)
 				self.assertEqual(
