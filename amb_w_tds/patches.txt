@@ -106,3 +106,9 @@ amb_w_tds.patches.t433_fillers_to_rows
 # JSON alone decides the form's layout; the fixture no longer ships them. Prints what it deleted, or "nothing to
 # delete"; a second run deletes nothing. After the model sync and before the fixture sync.
 amb_w_tds.patches.t447_drop_shipped_field_order_setters
+
+# TASKS-500 item A5 (owner's ruling 5): COA AMB gets the two Custom DocPerm rows decision 494 assumes, Sales Manager and
+# Marketing Manager, level 0, Read / Write / Submit only, where the role has no level-0 row yet; a row already there is
+# left as it is. With no Custom DocPerm for COA AMB the standard rows are copied first (setup_custom_perms), as the Role
+# Permission Manager does. Prints one line per row and a total. After the model sync, so the standard rows are current.
+amb_w_tds.patches.t500_coa_amb_sales_rights
