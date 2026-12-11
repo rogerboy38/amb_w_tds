@@ -477,7 +477,9 @@ class BOMFormula(Document):
             for old in rows:
                 kept = {field: old.get(field) for field in _PREDICTED_ROW_FIELDS}
                 note = _("Kept from the earlier prediction: a measurement was entered here and the new prediction has no row for it.")
-                kept["note"] = (old.get("note") + " — " + note) if old.get("note") else note
+                earlier = old.get("note") or ""
+                # said once: a row kept again at the next prediction already carries the sentence
+                kept["note"] = earlier if note in earlier else ((earlier + " — " + note) if earlier else note)
                 self.append("predicted_analytics", kept)
             rows.clear()
 

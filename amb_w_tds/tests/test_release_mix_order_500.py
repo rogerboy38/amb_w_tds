@@ -45,12 +45,34 @@ class FakeWorkOrder(frappe._dict):
 		self._site.inserted.append(dict(self, ignore_permissions=self.flags.ignore_permissions))
 		if self._site.insert_raises:
 			frappe.local.message_log.append({"message": "the framework's own message"})
+			if isinstance(self._site.insert_raises, frappe.PermissionError):
+				# as Document.raise_no_permission_to does
+				frappe.flags.error_message = "You need the 'create' permission on Work Order."
 			raise self._site.insert_raises
 		self.name = NEW_WO
 		return self
 
 	def submit(self, *a, **k):
 		raise AssertionError("the Mix order must never be submitted")
+
+
+def draft(bom=BOM, item="TEST-ITEM", docstatus=0):
+	"""A stored Work Order as `recorded_order` reads it."""
+	return {"docstatus": docstatus, "bom_no": bom, "production_item": item}
+
+
+def sales_order(
+	items=("TEST-ITEM",), status="To Deliver and Bill", docstatus=1, skip=0, bundles=None, packed=()
+):
+	"""A stored Sales Order: its line items, the Product Bundle items of a line item, its Packed Items."""
+	return {
+		"status": status,
+		"docstatus": docstatus,
+		"skip_delivery_note": skip,
+		"items": list(items),
+		"bundles": dict(bundles or {}),
+		"packed": list(packed),
+	}
 
 
 def formula(**values):
@@ -86,6 +108,7 @@ class Site:
 		plants=({"name": "1 (Mix)", "production_plant_id": "1", "production_plant_name": "Mix"},),
 		defaults_set=("source_warehouse", "wip_warehouse", "fg_warehouse", "project"),
 		insert_raises=None,
+		sales_orders=None,
 	):
 		self.switch, self.has_switch, self.write, self.roles = switch, has_switch, write, roles
 		self.workflow, self.work_orders, self.plan_orders = (
@@ -97,6 +120,7 @@ class Site:
 		self.defaults_set, self.insert_raises = defaults_set, insert_raises
 		self.calls, self.comments, self.said, self.inserted, self.queries = [], [], [], [], []
 		self.savepoints, self.rollbacks, self.defaults_calls = [], [], []
+		self.sales_orders = {"SO-TEST-1": sales_order()} if sales_orders is None else sales_orders
 
 	# -- the framework calls --
 	def get_meta(self, doctype):
@@ -110,12 +134,30 @@ class Site:
 		self.calls.append(("get_single_value", doctype, field))
 		return self.switch
 
-	def get_value(self, doctype, name, field):
+	def get_value(self, doctype, name, field, as_dict=False):
 		self.calls.append(("get_value", doctype, name, field))
-		if doctype == mo.WORK_ORDER:
-			return self.work_orders.get(name)
 		if doctype == "BOM":
 			return "Test Company"
+		stored = {mo.WORK_ORDER: self.work_orders, "Sales Order": self.sales_orders}[doctype].get(name)
+		assert as_dict
+		return frappe._dict({f: stored[f] for f in field}) if stored else None
+
+	def get_values(self, doctype, filters, field):
+		self.queries.append((doctype, filters))
+		if doctype == "Sales Order Item":
+			return [(i,) for i in self.sales_orders[filters["parent"]]["items"]]
+		if doctype == "Product Bundle Item":
+			assert filters["parent"][0] == "in"
+			return [
+				(f"{parent}-{item}",)
+				for so in self.sales_orders.values()
+				for parent, items in so["bundles"].items()
+				for item in items
+				if parent in filters["parent"][1] and item == filters["item_code"]
+			]
+		if doctype == "Packed Item":
+			so = self.sales_orders[filters["parent"]]
+			return [(parent,) for parent, item in so["packed"] if item == filters["item_code"]]
 		raise AssertionError(doctype)
 
 	def has_permission(self, doctype, ptype, doc=None, user=None, **k):
@@ -133,6 +175,8 @@ class Site:
 		rows = [
 			("Autorizado", "Liberado", "Marketing Manager"),
 			("Autorizado", "Rechazado", "Marketing Manager"),
+			# a row OUT of Autorizado to another state: only Autorizado -> Liberado is the release
+			("Autorizado", "Rechazado", "Quality Engineer"),
 			("En Revisión", "Autorizado", "Quality Manager"),
 			# a row INTO Liberado from another state: only Autorizado -> Liberado is the release
 			("Borrador", "Liberado", "Quality Manager"),
@@ -156,14 +200,21 @@ class Site:
 			raise ImportError(name)
 		if self.module == "no function":
 			return types.SimpleNamespace()
+		if self.module == "old":
+			return types.SimpleNamespace(apply_plant_defaults=self.old_apply_plant_defaults)
 		return types.SimpleNamespace(apply_plant_defaults=self.apply_plant_defaults)
 
-	def apply_plant_defaults(self, work_order, reason):
+	def apply_plant_defaults(self, work_order, reason, plant_code=None):
 		# the contract: called on the NEW order, before its insert
-		self.defaults_calls.append((work_order.name, reason, dict(work_order)))
+		self.defaults_calls.append((work_order.name, reason, dict(work_order), plant_code))
 		for f in self.defaults_set:
 			work_order[f] = f"<{f}>"
 		return list(self.defaults_set)
+
+	def old_apply_plant_defaults(self, work_order, reason):
+		# the warehouse app's function before it took a plant code
+		self.defaults_calls.append((work_order.name, reason, dict(work_order), "<no argument>"))
+		return []
 
 	def new_doc(self, doctype):
 		assert doctype == mo.WORK_ORDER, doctype
@@ -184,6 +235,7 @@ class Site:
 		db = types.SimpleNamespace(
 			get_single_value=self.get_single_value,
 			get_value=self.get_value,
+			get_values=self.get_values,
 			savepoint=lambda name: self.savepoints.append(name),
 			rollback=lambda save_point=None: self.rollbacks.append(save_point),
 		)
@@ -207,6 +259,7 @@ class Site:
 		try:
 			result = MAKE_MIX_ORDER(doc, bom)
 			self.log_after = list(frappe.local.message_log)
+			self.flags_after = dict(frappe.local.flags)
 			return result
 		finally:
 			for p in reversed(patches):
@@ -244,6 +297,9 @@ class TestSwitchOffChangesNothing(unittest.TestCase):
 			fields = {d["fieldname"]: d for d in json.load(f)["fields"]}
 		self.assertEqual(fields[mo.SWITCH]["fieldtype"], "Check")
 		self.assertEqual(fields[mo.SWITCH]["default"], "0")
+		self.assertNotIn(
+			"TASKS-", fields[mo.SWITCH]["description"]
+		)  # no planning reference in the user's text
 
 
 class TestTheReleaseRightComesFirst(unittest.TestCase):
@@ -263,9 +319,13 @@ class TestTheReleaseRightComesFirst(unittest.TestCase):
 		self.assertEqual(site.inserted, [])
 
 	def test_the_right_is_asked_before_anything_is_read(self):
-		site = Site(write=False, work_orders={"WO-OLD": 0})
+		site = Site(write=False, work_orders={"WO-OLD": draft()})
 		site.run(formula(work_order="WO-OLD"))
 		self.assertFalse([c for c in site.calls if c[0] == "get_value"])
+
+	def test_a_role_on_another_transition_out_of_autorizado_is_no_release_right(self):
+		site = Site(roles=("Quality Engineer",))  # it may reject (Autorizado -> Rechazado), not release
+		self.assertEqual(site.run(formula()), {"path": "refused"})
 
 	def test_without_an_active_workflow_write_on_the_formula_is_the_right(self):
 		site = Site(workflow=False, roles=())
@@ -308,8 +368,9 @@ class TestTheOrder(unittest.TestCase):
 	def test_the_plant_defaults_are_called_on_the_new_order_before_its_insert(self):
 		site = Site()
 		site.run(formula())
-		[(name, reason, seen)] = site.defaults_calls
+		[(name, reason, seen, plant_code)] = site.defaults_calls
 		self.assertIsNone(name)  # not inserted yet
+		self.assertEqual(plant_code, "Mix")  # the plant is given, not read from the item
 		self.assertEqual(seen["production_plant_amb"], "1 (Mix)")  # the plant is set before
 		self.assertIn("FORMULA-T1", reason)
 		self.assertEqual(
@@ -337,23 +398,36 @@ class TestTheOrder(unittest.TestCase):
 
 
 class TestReuse(unittest.TestCase):
-	def test_the_recorded_order_is_kept(self):
-		site = Site(work_orders={"WO-OLD": 0})
+	def test_a_draft_of_this_release_is_kept(self):
+		site = Site(work_orders={"WO-OLD": draft()})
 		doc = formula(work_order="WO-OLD")
 		self.assertEqual(site.run(doc), {"path": "reused", "work_order": "WO-OLD"})
 		self.assertEqual(site.inserted, [])
 		self.assertEqual(doc.work_order, "WO-OLD")
 
-	def test_a_submitted_recorded_order_is_kept_too(self):
-		site = Site(work_orders={"WO-OLD": 1})
-		self.assertEqual(site.run(formula(work_order="WO-OLD"))["path"], "reused")
-
-	def test_a_cancelled_or_missing_recorded_order_is_replaced(self):
-		for orders in ({"WO-OLD": 2}, {}):
-			site = Site(work_orders=orders)
+	def test_a_recorded_order_that_does_not_match_is_replaced_and_the_formula_says_why(self):
+		cases = (
+			# a duplicated formula's order: the original's BOM
+			(draft(bom="BOM-OTHER-001"), "its BOM is BOM-OTHER-001, not the released " + BOM),
+			(draft(item="OTHER-ITEM"), "its item is OTHER-ITEM, not the formula's TEST-ITEM"),
+			(draft(docstatus=1), "it is not a draft"),
+			(draft(docstatus=2), "it is not a draft"),
+			(None, "it does not exist"),
+		)
+		for stored, why in cases:
+			site = Site(work_orders={"WO-OLD": stored} if stored else {})
 			doc = formula(work_order="WO-OLD")
-			self.assertEqual(site.run(doc)["path"], "created", orders)
+			self.assertEqual(site.run(doc)["path"], "created", why)
 			self.assertEqual(doc.work_order, NEW_WO)
+			said = [t for d, _n, t in site.comments if d == "BOM Formula" and "WO-OLD" in t]
+			self.assertEqual(len(said), 1, why)
+			self.assertIn("is not reused: " + why, said[0])
+
+	def test_the_field_is_not_copied_with_the_formula(self):
+		path = os.path.join(PKG, "amb_w_tds", "doctype", "bom_formula", "bom_formula.json")
+		with open(path, encoding="utf8") as f:
+			fields = {d["fieldname"]: d for d in json.load(f)["fields"]}
+		self.assertEqual(fields["work_order"].get("no_copy"), 1)
 
 
 class TestAnOpenOrderOfAPlan(unittest.TestCase):
@@ -401,6 +475,13 @@ class TestTheWarehouseAppIsGuarded(unittest.TestCase):
 			any(d == "BOM Formula" and "warehouse app is not installed" in t for d, _n, t in site.comments)
 		)
 
+	def test_an_older_function_without_the_plant_code_is_called_without_it_and_said(self):
+		site = Site(module="old")
+		result = site.run(formula())
+		self.assertEqual(result["path"], "created")
+		self.assertEqual([c[3] for c in site.defaults_calls], ["<no argument>"])
+		self.assertTrue(any("takes no plant code" in t for d, _n, t in site.comments if d == "BOM Formula"))
+
 	def test_module_or_function_missing_skips_and_says_so(self):
 		for module, words in (("absent", "no plant defaults module"), ("no function", "no function")):
 			site = Site(module=module)
@@ -420,9 +501,15 @@ class TestTheWarehouseAppIsGuarded(unittest.TestCase):
 		)
 		for plants in ((), two):
 			site = Site(plants=plants)
-			site.run(formula())
+			result = site.run(formula())
+			# no guess: the plant defaults are not asked without the one Mix record
+			self.assertEqual((site.defaults_calls, result["defaults_fields"]), ([], None))
+			said = " ".join(t for d, _n, t in site.comments if d == "BOM Formula")
+			self.assertIn("not asked without the Mix plant record", said)
+			self.assertIn("set: custom_plant_code", said)
+			self.assertEqual(site.inserted[0]["custom_plant_code"], "1")
 			self.assertNotIn("production_plant_amb", site.inserted[0])
-			self.assertTrue(any("plant Mix not set" in t for _d, _n, t in site.comments))
+			self.assertTrue(any("plant Mix not fully set" in t for _d, _n, t in site.comments))
 
 
 class TestAFailedInsertLeavesTheReleaseStanding(unittest.TestCase):
@@ -437,6 +524,96 @@ class TestAFailedInsertLeavesTheReleaseStanding(unittest.TestCase):
 		self.assertIsNone(doc.work_order)
 		self.assertIn("is not valid", site.comments[-1][2])
 		self.assertIn("The release itself stands", site.comments[-1][2])
+
+	def test_every_framework_refusal_of_the_insert_is_handled_alike(self):
+		refusals = (
+			frappe.LinkValidationError("Could not find Warehouse: X"),
+			frappe.MandatoryError("Work Order: wip_warehouse"),
+			frappe.DuplicateEntryError("Work Order", NEW_WO),
+			frappe.PermissionError(),  # raised from another app's hook; its sentence is in flags.error_message
+		)
+		for error in refusals:
+			site = Site(insert_raises=error)
+			doc = formula()
+			result = site.run(doc)
+			self.assertEqual(result["path"], "failed", type(error).__name__)
+			self.assertEqual(site.rollbacks, ["mix_order_insert"])
+			self.assertEqual(site.log_after, [{"message": "an earlier message"}])
+			self.assertIsNone(doc.work_order)
+		self.assertEqual(result["error"], "You need the 'create' permission on Work Order.")
+		self.assertIn("You need the 'create' permission", site.comments[-1][2])
+		self.assertNotIn("error_message", site.flags_after)
+
+	def test_a_deadlock_is_not_caught(self):
+		# the database has already rolled the transaction back: the savepoint is gone, the release fails as a save would
+		site = Site(insert_raises=frappe.QueryDeadlockError("deadlock"))
+		with self.assertRaises(frappe.QueryDeadlockError):
+			site.run(formula())
+		self.assertEqual(site.rollbacks, [])
+
+
+class TestTheSalesOrderAsErpnextReadsIt(unittest.TestCase):
+	"""ERPNext 16.17.0 `WorkOrder.validate_sales_order`: the item is a line, a line's bundle item or a packed item."""
+
+	def made(self, so, item="TEST-ITEM"):
+		site = Site(sales_orders={"SO-TEST-1": so})
+		result = site.run(formula(sales_order="SO-TEST-1", product_sku=item))
+		self.assertEqual(result["path"], "created")
+		return site
+
+	def test_the_item_is_a_line_of_the_order(self):
+		self.assertEqual(self.made(sales_order()).inserted[0]["sales_order"], "SO-TEST-1")
+
+	def test_the_item_is_in_the_bundle_of_a_line(self):
+		site = self.made(sales_order(items=("KIT-1",), bundles={"KIT-1": ["TEST-ITEM"]}))
+		self.assertEqual(site.inserted[0]["sales_order"], "SO-TEST-1")
+
+	def test_the_item_is_a_packed_item_of_a_line(self):
+		site = self.made(sales_order(items=("KIT-1",), packed=[("KIT-1", "TEST-ITEM")]))
+		self.assertEqual(site.inserted[0]["sales_order"], "SO-TEST-1")
+
+	def test_a_packed_item_whose_parent_is_no_line_does_not_count(self):
+		site = self.made(sales_order(items=("FG-1",), packed=[("KIT-9", "TEST-ITEM")]))
+		self.assertNotIn("sales_order", site.inserted[0])
+
+	def test_a_mix_intermediate_not_on_the_order_gets_none_and_the_formula_names_the_order(self):
+		site = self.made(sales_order(items=("FG-1",)))
+		self.assertNotIn("sales_order", site.inserted[0])
+		said = " ".join(t for d, _n, t in site.comments if d == "BOM Formula")
+		self.assertIn("Sales Order SO-TEST-1 of the formula is not set on the order", said)
+		self.assertIn("item TEST-ITEM is not a line or a packed item of it", said)
+
+	def test_closed_on_hold_draft_or_no_delivery_orders_are_not_set(self):
+		for so, why in (
+			(sales_order(status="Closed"), "it is Closed"),
+			(sales_order(status="On Hold"), "it is On Hold"),
+			(sales_order(docstatus=0), "it is not a submitted order with delivery"),
+			(sales_order(skip=1), "it is not a submitted order with delivery"),
+		):
+			site = self.made(so)
+			self.assertNotIn("sales_order", site.inserted[0], why)
+			self.assertTrue(any(why in t for _d, _n, t in site.comments), why)
+
+
+class TestThePlantFields(unittest.TestCase):
+	def test_a_plant_id_like_21_is_not_mix(self):
+		plants = (
+			{"name": "Plant 21", "production_plant_id": "21", "production_plant_name": "Other"},
+			{"name": "1 (Mix)", "production_plant_id": "1", "production_plant_name": "Mix"},
+		)
+		site = Site(plants=plants)
+		site.run(formula())
+		self.assertEqual(site.inserted[0]["production_plant_amb"], "1 (Mix)")
+
+	def test_only_the_fields_the_order_has_are_set_and_claimed(self):
+		site = Site(wo_fields=("production_plant_amb",))
+		result = site.run(formula())
+		self.assertNotIn("custom_plant_code", site.inserted[0])
+		self.assertEqual(result["plant_fields"], ["production_plant_amb"])
+		site = Site(wo_fields=("custom_plant_code",))
+		result = site.run(formula())
+		self.assertNotIn("production_plant_amb", site.inserted[0])
+		self.assertEqual(result["plant_fields"], ["custom_plant_code"])
 
 
 class TestTheControllerCallsIt(unittest.TestCase):
@@ -615,7 +792,7 @@ class TestSimulateBlendKeepsMeasurements(unittest.TestCase):
 		{"parameter": "Color", "measured_value": "", "confirmed": 1, "computed_value": "DESCRIPTIVE"},
 	)
 
-	def run_simulate(self, results, params, lots=None):
+	def run_simulate(self, results, params, lots=None, resolve=lambda n: n):
 		d = stored_formula(self.STORED)
 		appended, self.saved = [], []
 		with (
@@ -627,7 +804,7 @@ class TestSimulateBlendKeepsMeasurements(unittest.TestCase):
 				lambda s, p=None: (lots if lots is not None else (["lot"] if params else []), 1, 1),
 			),
 			mock.patch.object(BOMFormula, "_recompute_mix_totals", lambda s: None),
-			mock.patch.object(BOMFormula, "_resolve_parameter", lambda s, n: n),
+			mock.patch.object(BOMFormula, "_resolve_parameter", lambda s, n: resolve(n)),
 			mock.patch.object(BOMFormula, "save", lambda s, *a, **k: self.saved.append((a, k))),
 			mock.patch.object(BOMFormula, "set", lambda s, k, v=None, *a, **kw: s.__dict__.__setitem__(k, v)),
 			mock.patch.object(BOMFormula, "append", lambda s, k, row: appended.append(row)),
@@ -688,6 +865,38 @@ class TestSimulateBlendKeepsMeasurements(unittest.TestCase):
 		self.assertEqual(kept["Arsenic"]["computed_value"], "1.9")
 		self.assertTrue(kept["Arsenic"]["note"].startswith("n1 — Kept from the earlier prediction"))
 		self.assertTrue(kept["Lead"]["note"].startswith("Kept from the earlier prediction"))
+
+	def test_an_unresolved_parameter_keeps_its_measurement_by_its_unresolved_key(self):
+		# two unresolved parameters (no Quality Inspection Parameter): told apart by "UNRESOLVED: <name>" only
+		self.STORED = (
+			{"parameter": None, "measured_value": "7", "confirmed": 1, "computed_value": "UNRESOLVED: Odor"},
+			{"parameter": None, "measured_value": "8", "confirmed": 1, "computed_value": "UNRESOLVED: Taste"},
+		)
+		rows = self.run_simulate(
+			{"Taste": self.result(1.0), "Odor": self.result(1.0)},
+			self.params("Taste", "Odor"),
+			resolve=lambda n: None,
+		)
+		by = {r["computed_value"]: r["measured_value"] for r in rows}
+		self.assertEqual(by, {"UNRESOLVED: Taste": "8", "UNRESOLVED: Odor": "7"})
+
+	def test_the_kept_sentence_is_said_once_over_three_predictions(self):
+		note = "Kept from the earlier prediction"
+		self.STORED = (
+			{
+				"parameter": "Lead",
+				"measured_value": "0.2",
+				"confirmed": 0,
+				"computed_value": "0.3",
+				"note": "n1",
+			},
+		)
+		for _run in range(3):
+			rows = self.run_simulate({}, [])
+			self.STORED = tuple(rows)
+		[row] = rows
+		self.assertEqual(row["note"].count(note), 1)
+		self.assertTrue(row["note"].startswith("n1 — " + note))
 
 	def test_an_empty_prediction_keeps_every_measured_row(self):
 		# no COA on any line, and lots but no TDS parameters: both early paths

@@ -523,7 +523,8 @@
       "fieldtype": "Link",
       "label": "Work Order",
       "options": "Work Order",
-      "read_only": 1
+      "read_only": 1,
+      "no_copy": 1
     },
     {
       "fieldname": "bom_liberada",

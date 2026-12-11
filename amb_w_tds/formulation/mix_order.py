@@ -12,8 +12,10 @@ WITH IT ON, on the transition Autorizado -> Liberado, after release.py has built
    a transition Autorizado -> Liberado. Without an active workflow, write on the formula is the right. The user
    needs no right on Work Order: the app inserts the order for them (`ignore_permissions`) only after this check,
    and says so in a comment on both documents. Without the right: no order, a comment on the formula.
-2. REUSE: the order already recorded in the formula's "Work Order" field is kept when it exists and is not
-   cancelled; nothing new is made.
+2. REUSE: the order already recorded in the formula's "Work Order" field is kept only when it is still a draft of
+   THIS release: docstatus 0, its BOM the released one and its item the formula's. Any other recorded order (another
+   BOM or item, submitted, cancelled, gone) is not reused: a new one is made and the formula says why the recorded one
+   did not match. The field is "no copy", so a duplicated formula starts without one.
 3. THE QUANTITY is the formula's lot size, "Batch Size (Kg)" (`batch_size_kg`, the field the Mix tab's Σkg check
    compares the inputs with). With no lot size: no order, a comment on the formula.
 4. AN OPEN ORDER MADE BY A PLAN: when the formula names a Sales Order and the item already has a Work Order made by a
@@ -21,18 +23,32 @@ WITH IT ON, on the transition Autorizado -> Liberado, after release.py has built
    second order is made: a comment on the formula names the open orders and leaves the decision to Planning; the
    formula's "Work Order" field stays empty.
 5. THE ORDER: one Work Order, docstatus 0 (draft): item = the formula's product, quantity = the lot size, BOM = the
-   released one, company = the BOM's, Sales Order = the formula's (if any), plant = Mix (`set_mix_plant`). Then the
-   warehouse app's public function `apply_plant_defaults(work_order, reason)` is called on the NEW order before
-   it is inserted, through a guarded import: warehouses, project and "Skip Material Transfer" come from it; if the
-   app is not installed on the site or the function is missing, it is skipped and the formula says so. The order is
-   inserted (ERPNext's own Work Order validation runs) and recorded in the formula's "Work Order" field. It is never
-   submitted and never scheduled: Planning does that.
-6. A FAILURE of the insert (for example ERPNext refusing the Sales Order) is rolled back to a savepoint, its message
-   is taken back, and the formula says why no order was made. The release itself stands: the BOM is the release,
-   the order is a convenience behind a switch.
+   released one, company = the BOM's, plant = Mix (`set_mix_plant`).
+   - SALES ORDER: the formula's, only when ERPNext's `WorkOrder.validate_sales_order` would accept it
+     (`sales_order_takes`, the same rule read at ERPNext 16.17.0): the order is not Closed or On Hold, is submitted,
+     does not skip delivery, and has the item as a line, as an item of a line's Product Bundle, or as a Packed Item
+     of one of its lines. A Mix intermediate is usually none of these: the order is then made without a Sales Order
+     and the formula names the Sales Order and why.
+   - PLANT DEFAULTS: the warehouse app's public function `apply_plant_defaults(work_order, reason, plant_code=...)`
+     is called on the NEW order before it is inserted, through a guarded import, with the plant code "Mix" (the
+     Item "Plant Code" word its table rows are keyed by): warehouses, project and "Skip Material Transfer" come from
+     its Mix row. It is NOT called when no single Production Plant AMB record of the Mix plant is found (no guess),
+     nor when the app is not installed or the function is missing; the formula then says what was and was not
+     set. An older function without the `plant_code` argument (read from its signature) is called without it, and
+     the formula says its row was chosen by the item's Plant Code.
+   The order is inserted (ERPNext's own Work Order validation runs) and recorded in the formula's "Work Order" field.
+   It is never submitted and never scheduled: Planning does that.
+6. A FAILURE of the insert is rolled back to a savepoint, its messages are taken back, and the formula says why no
+   order was made; the release itself stands (the BOM is the release, the order is a convenience behind a switch).
+   Caught: the framework's refusals that a Work Order insert can raise, from ERPNext's validation or from another
+   app's hook: ValidationError and every subclass (LinkValidationError, MandatoryError, DoesNotExistError, ...),
+   NameError (DuplicateEntryError) and PermissionError. Not caught, so the whole release fails as any save would:
+   a database deadlock or lock timeout (the database has already rolled the transaction back and the savepoint is
+   gone) and any programming error.
 """
 
 import importlib
+import inspect
 
 import frappe
 from frappe import _
@@ -53,6 +69,12 @@ CLOSED_STATUSES = ("Completed", "Closed", "Cancelled")
 #: the Mix plant: its digit in the lot number (golden number "P", 1 = Mix)
 MIX_DIGIT = "1"
 MIX_WORD = "mix"
+#: the plant code passed to the warehouse app: the Item "Plant Code" word for Mix, the key of its table rows
+MIX_PLANT_CODE = "Mix"
+#: Sales Order statuses ERPNext refuses for a Work Order (`check_sales_order_on_hold_or_close`)
+SO_REFUSED_STATUSES = ("Closed", "On Hold")
+#: the framework's refusals a Work Order insert can raise; a deadlock or lock timeout is not among them
+INSERT_REFUSALS = (frappe.ValidationError, frappe.NameError, frappe.PermissionError)
 #: the two plant fields the lot app reads on a Work Order (batch_amb.py, the plant of the lot number): the Link to
 #: Production Plant AMB (a site field no app ships) and the Data "Plant Code" (shipped as a Custom Field by the lot and
 #: warehouse apps' fixtures). Each is set only where the site's Work Order has it.
@@ -86,15 +108,51 @@ def holds_release_right(formula, user=None):
 	)
 
 
-def recorded_order(formula):
-	"""The order recorded on the formula, when it exists and is not cancelled; else None."""
+def recorded_order(formula, bom):
+	"""(the order recorded on the formula, None) when it is a draft of this release (its BOM `bom`, its item the
+	formula's); (None, why) when an order is recorded but does not match; (None, None) when none is recorded."""
 	name = formula.get("work_order")
 	if not name:
-		return None
-	docstatus = frappe.db.get_value(WORK_ORDER, name, "docstatus")
-	if docstatus is None or cint(docstatus) == 2:
-		return None
-	return name
+		return None, None
+	row = frappe.db.get_value(WORK_ORDER, name, ["docstatus", "bom_no", "production_item"], as_dict=True)
+	if not row:
+		return None, _("it does not exist")
+	if cint(row.docstatus) != 0:
+		return None, _("it is not a draft")
+	if row.bom_no != bom:
+		return None, _("its BOM is {0}, not the released {1}").format(row.bom_no, bom)
+	if row.production_item != formula.get("product_sku"):
+		return None, _("its item is {0}, not the formula's {1}").format(
+			row.production_item, formula.get("product_sku")
+		)
+	return name, None
+
+
+def sales_order_takes(item, sales_order):
+	"""(True, None) when ERPNext's `WorkOrder.validate_sales_order` (16.17.0) accepts `sales_order` on a Work Order
+	of `item`, else (False, why). Its rule: not Closed or On Hold; submitted; not "skip delivery note"; and the item
+	is a line of the order, or an item of the Product Bundle of one of its lines, or a Packed Item whose parent item
+	is one of its lines."""
+	so = frappe.db.get_value(
+		"Sales Order", sales_order, ["docstatus", "skip_delivery_note", "status"], as_dict=True
+	)
+	if not so:
+		return False, _("it does not exist")
+	if so.status in SO_REFUSED_STATUSES:
+		return False, _("it is {0}").format(_(so.status))
+	if cint(so.docstatus) != 1 or cint(so.skip_delivery_note):
+		return False, _("it is not a submitted order with delivery")
+	lines = [r[0] for r in frappe.db.get_values("Sales Order Item", {"parent": sales_order}, "item_code")]
+	if item in lines:
+		return True, None
+	if lines and frappe.db.get_values(
+		"Product Bundle Item", {"parent": ["in", lines], "item_code": item}, "name"
+	):
+		return True, None
+	packed = frappe.db.get_values("Packed Item", {"parent": sales_order, "item_code": item}, "parent_item")
+	if any(r[0] in lines for r in packed):
+		return True, None
+	return False, _("item {0} is not a line or a packed item of it").format(item)
 
 
 def open_plan_orders(item, sales_order):
@@ -128,22 +186,32 @@ def mix_plant_record():
 
 
 def set_mix_plant(work_order):
-	"""Set plant Mix on the fields the Work Order has. Returns (fields set, what could not be set)."""
+	"""Set plant Mix on the fields the Work Order has. Returns (the Mix plant record or None, fields set, what could
+	not be set)."""
 	meta = frappe.get_meta(WORK_ORDER)
+	plant = mix_plant_record()
 	done, missing = [], []
-	if meta.has_field(PLANT_LINK_FIELD):
-		plant = mix_plant_record()
-		if plant:
-			work_order.set(PLANT_LINK_FIELD, plant)
-			done.append(PLANT_LINK_FIELD)
-		else:
-			missing.append(_("no single {0} record of the Mix plant").format(_(PLANT_DOCTYPE)))
+	if not plant:
+		missing.append(_("no single {0} record of the Mix plant").format(_(PLANT_DOCTYPE)))
+	if meta.has_field(PLANT_LINK_FIELD) and plant:
+		work_order.set(PLANT_LINK_FIELD, plant)
+		done.append(PLANT_LINK_FIELD)
 	if meta.has_field(PLANT_CODE_FIELD):
 		work_order.set(PLANT_CODE_FIELD, MIX_DIGIT)
 		done.append(PLANT_CODE_FIELD)
-	if not done and not missing:
+	if not meta.has_field(PLANT_LINK_FIELD) and not meta.has_field(PLANT_CODE_FIELD):
 		missing.append(_("the Work Order has no plant field"))
-	return done, missing
+	return plant, done, missing
+
+
+def takes_plant_code(function):
+	"""Whether the warehouse app's function accepts the keyword `plant_code` (read from its signature, so an error
+	raised INSIDE the function is never taken for a missing argument and the function is never run twice)."""
+	try:
+		params = inspect.signature(function).parameters
+	except (TypeError, ValueError):
+		return False
+	return "plant_code" in params or any(p.kind == p.VAR_KEYWORD for p in params.values())
 
 
 def plant_defaults_function():
@@ -183,18 +251,42 @@ def build_order(formula, bom, qty, reason):
 			"company": frappe.db.get_value("BOM", bom, "company"),
 		}
 	)
-	if formula.get("sales_order"):
-		work_order.sales_order = formula.get("sales_order")
 	notes = []
-	plant_fields, plant_missing = set_mix_plant(work_order)
+	sales_order = formula.get("sales_order")
+	if sales_order:
+		takes, why = sales_order_takes(formula.get("product_sku"), sales_order)
+		if takes:
+			work_order.sales_order = sales_order
+		else:
+			notes.append(
+				_(
+					"Sales Order {0} of the formula is not set on the order: {1} (ERPNext would refuse it)"
+				).format(sales_order, why)
+			)
+	plant, plant_fields, plant_missing = set_mix_plant(work_order)
 	if plant_missing:
-		notes.append(_("plant Mix not set: {0}").format("; ".join(plant_missing)))
-	function, why = plant_defaults_function()
+		notes.append(
+			_("plant Mix not fully set: {0}; set: {1}").format(
+				"; ".join(plant_missing), ", ".join(plant_fields) or _("nothing")
+			)
+		)
 	defaults_fields = None
-	if function is None:
-		notes.append(_("warehouses and project not set by the plant defaults: {0}").format(why))
+	not_set = _("warehouses, project and Skip Material Transfer are not set by the plant defaults")
+	if not plant:
+		notes.append(_("{0}: they are not asked without the Mix plant record").format(not_set))
 	else:
-		defaults_fields = list(function(work_order, reason) or [])
+		function, why = plant_defaults_function()
+		if function is None:
+			notes.append(f"{not_set}: {why}")
+		elif takes_plant_code(function):
+			defaults_fields = list(function(work_order, reason, plant_code=MIX_PLANT_CODE) or [])
+		else:
+			defaults_fields = list(function(work_order, reason) or [])
+			notes.append(
+				_(
+					"the warehouse app's {0} takes no plant code: its row was chosen by the item's Plant Code, not by Mix"
+				).format(PLANT_DEFAULTS_FUNCTION)
+			)
 	return work_order, plant_fields, defaults_fields, notes
 
 
@@ -212,7 +304,7 @@ def make_mix_order(formula, bom):
 			).format(formula.name, user),
 		)
 		return {"path": "refused"}
-	kept = recorded_order(formula)
+	kept, mismatch = recorded_order(formula, bom)
 	if kept:
 		_comment(
 			FORMULA,
@@ -242,6 +334,13 @@ def make_mix_order(formula, bom):
 			).format(formula.name, item, formula.get("sales_order"), ", ".join(open_orders), bom),
 		)
 		return {"path": "plan_order_open", "open_orders": open_orders}
+	if mismatch:
+		_say(
+			formula,
+			_(
+				"Release of {0}: the Work Order {1} recorded on the formula is not reused: {2}. A new draft order is made."
+			).format(formula.name, formula.get("work_order"), mismatch),
+		)
 
 	reason = _("release of {0} {1}").format(_(FORMULA), formula.name)
 	frappe.db.savepoint("mix_order_insert")
@@ -250,16 +349,18 @@ def make_mix_order(formula, bom):
 		work_order, plant_fields, defaults_fields, notes = build_order(formula, bom, qty, reason)
 		work_order.flags.ignore_permissions = True
 		work_order.insert()
-	except frappe.ValidationError as e:
+	except INSERT_REFUSALS as e:
 		frappe.db.rollback(save_point="mix_order_insert")
 		del frappe.message_log[mark:]
+		# a PermissionError carries its sentence in frappe.flags.error_message (Document.raise_no_permission_to)
+		error = str(e) or frappe.flags.pop("error_message", None) or type(e).__name__
 		_say(
 			formula,
 			_("Release of {0}: the Work Order could not be made: {1}. The release itself stands.").format(
-				formula.name, frappe.utils.strip_html(str(e))
+				formula.name, frappe.utils.strip_html(error)
 			),
 		)
-		return {"path": "failed", "error": str(e)}
+		return {"path": "failed", "error": error}
 
 	formula.work_order = work_order.name
 	text = _(
