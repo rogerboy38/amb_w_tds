@@ -107,8 +107,9 @@ amb_w_tds.patches.t433_fillers_to_rows
 # delete"; a second run deletes nothing. After the model sync and before the fixture sync.
 amb_w_tds.patches.t447_drop_shipped_field_order_setters
 
-# TASKS-500 item A5 (owner's ruling 5): COA AMB gets the two Custom DocPerm rows decision 494 assumes, Sales Manager and
-# Marketing Manager, level 0, Read / Write / Submit only, where the role has no level-0 row yet; a row already there is
-# left as it is. With no Custom DocPerm for COA AMB the standard rows are copied first (setup_custom_perms), as the Role
-# Permission Manager does. Prints one line per row and a total. After the model sync, so the standard rows are current.
+# TASKS-500 item A5 (owner's ruling 5): the two rows decision 494 assumes (Sales Manager, Marketing Manager, level 0,
+# Read / Write / Submit only) are standard rows of coa_amb.json. On a site that has Custom DocPerm for COA AMB (where
+# those replace the standard rows) this adds them as Custom DocPerm where the role has no level-0 row yet; a row already
+# there is left as it is. With no Custom DocPerm for COA AMB it writes nothing (the model's rows apply). Prints one
+# line per role and a total.
 amb_w_tds.patches.t500_coa_amb_sales_rights

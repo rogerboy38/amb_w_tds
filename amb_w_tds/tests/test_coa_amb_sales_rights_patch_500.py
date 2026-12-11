@@ -1,10 +1,12 @@
-"""TASKS-500 item A5, DB-free: the patch that gives COA AMB its two Sales rights rows (Sales Manager, Marketing
-Manager; level 0; Read, Write, Submit only), on a site with and without them.
+"""TASKS-500 item A5, DB-free: COA AMB gives Sales Manager and Marketing Manager level 0 Read, Write and Submit only.
 
-The site is a stand-in that holds the DocPerm, Custom DocPerm and Role tables in lists and answers only the calls the
-patch and the framework's own `setup_custom_perms` / `copy_perms` make (`db.get_value`, `db.exists`, `get_all`,
-`new_doc`, `get_doc`, `clear_cache`). The framework's copy runs for real. The rule that Custom DocPerm REPLACES the
-standard rights is proven against Frappe's real `get_valid_perms`."""
+- The model: the two rows are standard rows of `coa_amb.json`. Frappe's REAL `get_valid_perms` shows that a site
+  with no Custom DocPerm for COA AMB gets them from the model, and that a TEST-like site (Custom DocPerm rows that
+  already hold them) gets exactly what it had.
+- The patch: on a site with Custom DocPerm for COA AMB it adds the two rows where they are missing and touches no
+  other row; with no Custom DocPerm for COA AMB it writes nothing. The site is a stand-in that holds the Custom
+  DocPerm and Role tables in lists and answers only the calls the patch makes (`db.get_value`, `db.exists`,
+  `get_doc`, `clear_cache`)."""
 
 import json
 import os
@@ -21,7 +23,7 @@ PATCH_LINE = "amb_w_tds.patches.t500_coa_amb_sales_rights"
 ROLES_ON_SITE = ("System Manager", "Quality Manager", "Quality Inspector", "Quality User", *patch.ROLES)
 
 
-def standard_rows():
+def model_rows():
 	"""The standard rights of COA AMB as the app ships them (its DocType JSON)."""
 	with open(os.path.join(PKG, "amb_w_tds", "doctype", "coa_amb", "coa_amb.json"), encoding="utf8") as f:
 		rows = json.load(f)["permissions"]
@@ -48,17 +50,14 @@ def custom(role, name, permlevel=0, if_owner=0, parent="COA AMB", **boxes):
 class Row(frappe._dict):
 	"""A Custom DocPerm being inserted."""
 
-	def __init__(self, site, values=None):
-		super().__init__(values or {})
+	def __init__(self, site, values):
+		super().__init__(values)
 		self._site = site
-
-	def update(self, values):
-		super().update(values)
 
 	def insert(self, ignore_permissions=False):
 		assert ignore_permissions
 		row = {k: v for k, v in self.items() if not k.startswith("_")}
-		row.setdefault("name", f"new-{len(self._site.custom) + 1}")
+		row["name"] = f"new-{len(self._site.custom) + 1}"
 		self["name"] = row["name"]
 		self._site.custom.append(row)
 		self._site.inserted.append(row)
@@ -71,32 +70,20 @@ def matches(row, filters):
 
 class Site:
 	def __init__(self, custom_rows=(), roles=ROLES_ON_SITE):
-		self.standard = standard_rows()
 		self.custom = [dict(r) for r in custom_rows]
 		self.roles = set(roles)
 		self.inserted, self.cleared = [], []
 
-	def table(self, doctype):
-		return {patch.CUSTOM: self.custom, patch.STANDARD: self.standard}[doctype]
-
 	def get_value(self, doctype, filters, fields, as_dict=False):
-		found = [r for r in self.table(doctype) if matches(r, filters)]
+		assert doctype == patch.CUSTOM, doctype
+		found = [r for r in self.custom if matches(r, filters)]
 		return frappe._dict({f: found[0].get(f) for f in fields}) if found else None
 
 	def exists(self, doctype, filters):
 		if doctype == "Role":
 			return filters if filters in self.roles else None
-		return bool([r for r in self.table(doctype) if matches(r, filters)])
-
-	def get_all(self, doctype, filters=None, fields=None, **k):
-		found = [r for r in self.table(doctype) if matches(r, filters or {})]
-		if fields == "*":
-			return [frappe._dict(r) for r in found]
-		return [frappe._dict({f: r.get(f) for f in fields}) for r in found]
-
-	def new_doc(self, doctype):
 		assert doctype == patch.CUSTOM, doctype
-		return Row(self, {"doctype": doctype})
+		return bool([r for r in self.custom if matches(r, filters)])
 
 	def get_doc(self, values):
 		assert values["doctype"] == patch.CUSTOM
@@ -107,8 +94,6 @@ class Site:
 		db = frappe._dict(get_value=self.get_value, exists=self.exists)
 		with (
 			mock.patch.object(frappe, "db", db),
-			mock.patch.object(frappe, "get_all", self.get_all),
-			mock.patch.object(frappe, "new_doc", self.new_doc),
 			mock.patch.object(frappe, "get_doc", self.get_doc),
 			mock.patch.object(frappe, "clear_cache", lambda doctype=None: self.cleared.append(doctype)),
 			mock.patch("builtins.print", lambda *a: said.append(" ".join(map(str, a)))),
@@ -136,6 +121,73 @@ HELD = [
 	custom("Marketing Manager", "c6", read=1, write=1, submit=1),
 	custom("Sales Manager", "other", parent="COA AMB2", read=1),
 ]
+WITHOUT_THE_TWO = [r for r in HELD if r["role"] not in patch.ROLES or r["parent"] != "COA AMB"]
+
+
+class TestTheModel(unittest.TestCase):
+	def test_the_two_rows_are_standard_rows_with_read_write_submit_only(self):
+		rows = model_rows()
+		for role in patch.ROLES:
+			self.assertEqual(rights_of(rows, role), [(0, 0, {"read", "write", "submit"})])
+		# the three rows that were there are unchanged
+		self.assertEqual(
+			[r["role"] for r in rows[:3]], ["System Manager", "Quality Manager", "Quality Inspector"]
+		)
+
+
+class RealValidPerms:
+	"""Frappe's real `get_valid_perms` over the model's rows (DocPerm) and a site's Custom DocPerm rows."""
+
+	@staticmethod
+	def valid(custom_rows, role):
+		standard = [frappe._dict(r) for r in model_rows()]
+
+		def get_perms_for(roles, perm_doctype="DocPerm"):
+			rows = standard if perm_doctype == "DocPerm" else [frappe._dict(r) for r in custom_rows]
+			return [r for r in rows if r.role in roles]
+
+		with (
+			mock.patch.object(perms, "get_roles", return_value=[role]),
+			mock.patch.object(perms, "get_perms_for", side_effect=get_perms_for),
+			mock.patch.object(
+				perms,
+				"get_doctypes_with_custom_docperms",
+				return_value=sorted({r["parent"] for r in custom_rows}),
+			),
+		):
+			return [
+				(p.permlevel or 0, {b for b in patch.BOXES if p.get(b)})
+				for p in perms.get_valid_perms("COA AMB", "user.u")
+			]
+
+
+class TestRealValidPerms(unittest.TestCase):
+	def test_a_site_with_no_custom_docperm_gets_the_rows_from_the_model(self):
+		for role in patch.ROLES:
+			self.assertEqual(RealValidPerms.valid([], role), [(0, {"read", "write", "submit"})], role)
+
+	def test_a_test_like_site_is_unchanged_by_the_model_and_by_the_patch(self):
+		site = Site(HELD)
+		before = {role: RealValidPerms.valid(site.custom, role) for role in ROLES_ON_SITE}
+		site.run()
+		after = {role: RealValidPerms.valid(site.custom, role) for role in ROLES_ON_SITE}
+		self.assertEqual(after, before)
+		# what it had: its Custom rows, the model's standard rows ignored
+		self.assertEqual(before["Sales Manager"], [(0, {"read", "write", "submit", "export"})])
+		self.assertEqual(before["Quality Inspector"], [])
+
+	def test_one_custom_row_alone_replaces_the_model_rows(self):
+		lone = [custom("Quality Manager", "x", read=1)]
+		self.assertEqual(RealValidPerms.valid(lone, "Sales Manager"), [])
+
+	def test_a_site_with_custom_rows_without_the_two_gets_them_from_the_patch(self):
+		site = Site(WITHOUT_THE_TWO)
+		self.assertEqual(RealValidPerms.valid(site.custom, "Sales Manager"), [])
+		site.run()
+		for role in patch.ROLES:
+			self.assertEqual(
+				RealValidPerms.valid(site.custom, role), [(0, {"read", "write", "submit"})], role
+			)
 
 
 class TestASiteWithTheRows(unittest.TestCase):
@@ -144,35 +196,28 @@ class TestASiteWithTheRows(unittest.TestCase):
 		result, said = site.run()
 		self.assertEqual(site.custom, HELD)
 		self.assertEqual((site.inserted, site.cleared), ([], []))
-		self.assertEqual(result, {"added": [], "copied": [], "kept": list(patch.ROLES), "missing_role": []})
+		self.assertEqual(result, {"added": [], "kept": list(patch.ROLES), "missing_role": [], "custom": True})
 		self.assertEqual(len(said), 3)
 		self.assertIn(
 			"Sales Manager level 0 is already there (c5: read, write, submit, export); left as it is", said[0]
 		)
-		self.assertIn(
-			"total 0 added, 0 standard rows copied first, 2 already there, 0 roles missing", said[-1]
-		)
+		self.assertIn("total 0 added, 2 already there, 0 roles missing", said[-1])
 
 
 class TestASiteWithOtherCustomRowsOnly(unittest.TestCase):
 	def test_the_two_rows_are_added_and_no_other_row_is_touched(self):
-		others = [r for r in HELD if r["role"] not in patch.ROLES or r["parent"] != "COA AMB"]
-		site = Site(others)
+		site = Site(WITHOUT_THE_TWO)
 		result, said = site.run()
 		self.assertEqual(result["added"], list(patch.ROLES))
-		self.assertEqual(result["copied"], [])  # Custom rows were there: no copy
-		self.assertEqual(site.custom[: len(others)], others)
+		self.assertEqual(site.custom[: len(WITHOUT_THE_TWO)], WITHOUT_THE_TWO)
 		for role in patch.ROLES:
 			self.assertEqual(rights_of(site.inserted, role), [(0, 0, {"read", "write", "submit"})])
-		# every box is written, Export (default 1 on the field) included
 		for row in site.inserted:
 			self.assertEqual(row["export"], 0)
 			self.assertEqual(set(patch.BOXES) - set(row), set())
 		self.assertEqual(site.cleared, ["COA AMB"])
 		self.assertEqual(len(said), 4)  # two added, the cache, the total
-		self.assertIn(
-			"total 2 added, 0 standard rows copied first, 0 already there, 0 roles missing", said[-1]
-		)
+		self.assertIn("total 2 added, 0 already there, 0 roles missing", said[-1])
 
 	def test_one_there_one_missing_adds_one(self):
 		site = Site([r for r in HELD if r["name"] != "c6"])
@@ -191,74 +236,51 @@ class TestASiteWithOtherCustomRowsOnly(unittest.TestCase):
 		self.assertEqual(result["added"], list(patch.ROLES))
 		self.assertEqual(site.custom[:3], rows)
 
+	def test_custom_rows_only_at_level_1_still_govern_the_certificate(self):
+		# Custom DocPerm at ANY level replaces the standard rows (get_valid_perms asks only "is there one")
+		rows = [custom("Quality Manager", "c9", permlevel=1, read=1)]
+		site = Site(rows)
+		result, _said = site.run()
+		self.assertEqual((result["custom"], result["added"]), (True, list(patch.ROLES)))
+		self.assertEqual(RealValidPerms.valid(rows, "Sales Manager"), [])
+
+	def test_a_missing_role_is_said_and_not_added(self):
+		site = Site(WITHOUT_THE_TWO, roles=("System Manager", "Sales Manager"))
+		result, said = site.run()
+		self.assertEqual(
+			(result["added"], result["missing_role"]), (["Sales Manager"], ["Marketing Manager"])
+		)
+		self.assertTrue(any("role Marketing Manager does not exist on this site" in line for line in said))
+
 
 class TestASiteWithNoCustomRowsForTheCertificate(unittest.TestCase):
-	def test_the_standard_rows_are_copied_first_then_the_two_added(self):
-		site = Site([custom("Sales Manager", "other", parent="COA AMB2", read=1)])
+	def test_nothing_is_written_and_it_says_the_model_rows_apply(self):
+		other = [custom("Sales Manager", "other", parent="COA AMB2", read=1)]
+		site = Site(other)
 		result, said = site.run()
-		mine = [r for r in site.custom if r["parent"] == "COA AMB"]
-		self.assertEqual([r["role"] for r in mine], [r["role"] for r in site.standard] + list(patch.ROLES))
-		# the copies carry the standard rows' boxes, as the framework's copy_perms makes them
-		for std in site.standard:
-			self.assertEqual(rights_of(mine, std["role"]), rights_of([std], std["role"]))
-		self.assertEqual(result["copied"], [r["role"] for r in site.standard])
-		self.assertEqual(len(said), len(site.standard) + 4)
-		self.assertIn(
-			"COA AMB had no Custom DocPerm; standard row copied first: System Manager level 0", said[0]
+		self.assertEqual((site.custom, site.inserted, site.cleared), (other, [], []))
+		self.assertEqual(result, {"added": [], "kept": [], "missing_role": [], "custom": False})
+		self.assertEqual(
+			said,
+			[
+				"t500_coa_amb_sales_rights: COA AMB has no Custom DocPerm; its standard rows apply, the model gives "
+				"Sales Manager, Marketing Manager level 0 read, write, submit; nothing written",
+				"t500_coa_amb_sales_rights: total 0 added, 0 already there, 0 roles missing",
+			],
 		)
-		self.assertIn(f"total 2 added, {len(site.standard)} standard rows copied first", said[-1])
-
-	def test_nothing_to_add_copies_nothing(self):
-		site = Site([], roles=("System Manager",))
-		result, said = site.run()
-		self.assertEqual((site.custom, site.cleared), ([], []))
-		self.assertEqual(result["missing_role"], list(patch.ROLES))
-		self.assertEqual(len(said), 3)
-		self.assertIn("role Sales Manager does not exist on this site", said[0])
 
 
 class TestRunAgain(unittest.TestCase):
 	def test_a_second_run_adds_nothing(self):
-		for start in ([], [r for r in HELD if r["role"] not in patch.ROLES]):
+		for start in ([], WITHOUT_THE_TWO):
 			site = Site(start)
 			site.run()
 			after_first = [dict(r) for r in site.custom]
 			site.inserted.clear()
 			result, said = site.run()
 			self.assertEqual(site.custom, after_first)
-			self.assertEqual((result["added"], result["copied"], site.inserted), ([], [], []))
+			self.assertEqual((result["added"], site.inserted), ([], []))
 			self.assertIn("total 0 added", said[-1])
-
-
-class TestCustomDocPermReplacesTheStandardRights(unittest.TestCase):
-	"""Frappe's real `get_valid_perms`: once a DocType has one Custom DocPerm, its standard rows no longer count.
-	This is why the patch never writes the first Custom DocPerm of COA AMB without copying the standard rows."""
-
-	def valid(self, custom_rows):
-		standard = [frappe._dict(r) for r in standard_rows()]
-
-		def get_perms_for(roles, perm_doctype="DocPerm"):
-			rows = standard if perm_doctype == "DocPerm" else [frappe._dict(r) for r in custom_rows]
-			return [r for r in rows if r.role in roles]
-
-		with (
-			mock.patch.object(perms, "get_roles", return_value=list(ROLES_ON_SITE)),
-			mock.patch.object(perms, "get_perms_for", side_effect=get_perms_for),
-			mock.patch.object(
-				perms,
-				"get_doctypes_with_custom_docperms",
-				return_value=sorted({r["parent"] for r in custom_rows}),
-			),
-		):
-			return sorted(p.role for p in perms.get_valid_perms("COA AMB", "user.u"))
-
-	def test_without_custom_rows_the_standard_rows_hold(self):
-		self.assertEqual(self.valid([]), ["Quality Inspector", "Quality Manager", "System Manager"])
-
-	def test_one_custom_row_alone_replaces_them_all(self):
-		self.assertEqual(
-			self.valid([custom("Sales Manager", "x", read=1, write=1, submit=1)]), ["Sales Manager"]
-		)
 
 
 class TestShipping(unittest.TestCase):
@@ -271,6 +293,13 @@ class TestShipping(unittest.TestCase):
 	def test_no_fixture_ships_a_coa_amb_rights_row(self):
 		with open(os.path.join(PKG, "fixtures", "custom_docperm.json"), encoding="utf8") as f:
 			self.assertEqual([r for r in json.load(f) if r["parent"] == "COA AMB"], [])
+
+	def test_the_patch_has_no_copy_branch(self):
+		import inspect
+
+		source = inspect.getsource(patch)
+		self.assertNotIn("setup_custom_perms(", source)
+		self.assertNotIn("copy_perms(", source)
 
 
 if __name__ == "__main__":
