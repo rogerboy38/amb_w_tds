@@ -241,7 +241,8 @@ def _say(formula, text, indicator="orange"):
 
 
 def build_order(formula, bom, qty, reason):
-	"""The new, unsaved Work Order and the notes to give: (doc, plant fields, defaults fields, notes)."""
+	"""The new, unsaved Work Order and the notes to give: (doc, plant fields, defaults fields, notes, why no Sales
+	Order is set or None)."""
 	work_order = frappe.new_doc(WORK_ORDER)
 	work_order.update(
 		{
@@ -253,11 +254,14 @@ def build_order(formula, bom, qty, reason):
 	)
 	notes = []
 	sales_order = formula.get("sales_order")
+	no_sales_order = _("the formula names none")
 	if sales_order:
 		takes, why = sales_order_takes(formula.get("product_sku"), sales_order)
 		if takes:
 			work_order.sales_order = sales_order
+			no_sales_order = None
 		else:
+			no_sales_order = _("Sales Order {0} of the formula: {1}").format(sales_order, why)
 			notes.append(
 				_(
 					"Sales Order {0} of the formula is not set on the order: {1} (ERPNext would refuse it)"
@@ -287,7 +291,7 @@ def build_order(formula, bom, qty, reason):
 					"the warehouse app's {0} takes no plant code: its row was chosen by the item's Plant Code, not by Mix"
 				).format(PLANT_DEFAULTS_FUNCTION)
 			)
-	return work_order, plant_fields, defaults_fields, notes
+	return work_order, plant_fields, defaults_fields, notes, no_sales_order
 
 
 def make_mix_order(formula, bom):
@@ -346,7 +350,9 @@ def make_mix_order(formula, bom):
 	frappe.db.savepoint("mix_order_insert")
 	mark = len(frappe.message_log)
 	try:
-		work_order, plant_fields, defaults_fields, notes = build_order(formula, bom, qty, reason)
+		work_order, plant_fields, defaults_fields, notes, no_sales_order = build_order(
+			formula, bom, qty, reason
+		)
 		work_order.flags.ignore_permissions = True
 		work_order.insert()
 	except INSERT_REFUSALS as e:
@@ -363,11 +369,16 @@ def make_mix_order(formula, bom):
 		return {"path": "failed", "error": error}
 
 	formula.work_order = work_order.name
+	# the Sales Order the ORDER carries, never only the formula's (F3 may have left it off)
+	if work_order.get("sales_order"):
+		sales_order_text = _("Sales Order {0}").format(work_order.sales_order)
+	else:
+		sales_order_text = _("no Sales Order set ({0})").format(no_sales_order)
 	text = _(
 		"Release of {0}: draft Work Order {1} made by the app for {2}, after checking the release right of {2} on "
-		"the formula. Item {3}, BOM {4}, quantity {5} Kg, Sales Order {6}. It is not submitted or scheduled: "
+		"the formula. Item {3}, BOM {4}, quantity {5} Kg, {6}. It is not submitted or scheduled: "
 		"Planning does that."
-	).format(formula.name, work_order.name, user, item, bom, qty, formula.get("sales_order") or _("none"))
+	).format(formula.name, work_order.name, user, item, bom, qty, sales_order_text)
 	_comment(FORMULA, formula.name, text)
 	set_fields = plant_fields + (defaults_fields or [])
 	_comment(
@@ -387,4 +398,5 @@ def make_mix_order(formula, bom):
 		"plant_fields": plant_fields,
 		"defaults_fields": defaults_fields,
 		"notes": notes,
+		"no_sales_order": no_sales_order,
 	}

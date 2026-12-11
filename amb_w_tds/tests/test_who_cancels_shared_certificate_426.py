@@ -69,9 +69,10 @@ class TestTheWorkflowAndThePermissionAgree(unittest.TestCase):
 		self.assertEqual(permissions["System Manager"]["cancel"], 1)
 		self.assertEqual(permissions["Quality Inspector"]["cancel"], 0)
 
-	def test_the_three_rows_whole(self):
+	def test_the_five_rows_whole(self):
 		"""Review of TASKS-426 (R5): every right of every row, so that "nothing else changed" is pinned. Against
-		the rows before this task, the one difference is Quality Manager's cancel."""
+		the rows before TASKS-426, its one difference is Quality Manager's cancel; TASKS-500 item A5 adds the two
+		Sales rows (Read, Write, Submit)."""
 		every = "read write create delete submit cancel amend print email export import report share".split()
 
 		def row(role, held):

@@ -200,6 +200,8 @@ class Site:
 			raise ImportError(name)
 		if self.module == "no function":
 			return types.SimpleNamespace()
+		if self.module == "kwargs":
+			return types.SimpleNamespace(apply_plant_defaults=self.kwargs_apply_plant_defaults)
 		if self.module == "old":
 			return types.SimpleNamespace(apply_plant_defaults=self.old_apply_plant_defaults)
 		return types.SimpleNamespace(apply_plant_defaults=self.apply_plant_defaults)
@@ -210,6 +212,11 @@ class Site:
 		for f in self.defaults_set:
 			work_order[f] = f"<{f}>"
 		return list(self.defaults_set)
+
+	def kwargs_apply_plant_defaults(self, work_order, reason, **kwargs):
+		# a function that takes any keyword: it accepts plant_code
+		self.defaults_calls.append((work_order.name, reason, dict(work_order), kwargs.get("plant_code")))
+		return []
 
 	def old_apply_plant_defaults(self, work_order, reason):
 		# the warehouse app's function before it took a plant code
@@ -482,6 +489,12 @@ class TestTheWarehouseAppIsGuarded(unittest.TestCase):
 		self.assertEqual([c[3] for c in site.defaults_calls], ["<no argument>"])
 		self.assertTrue(any("takes no plant code" in t for d, _n, t in site.comments if d == "BOM Formula"))
 
+	def test_a_function_taking_any_keyword_gets_the_plant_code(self):
+		site = Site(module="kwargs")
+		self.assertEqual(site.run(formula())["path"], "created")
+		self.assertEqual([c[3] for c in site.defaults_calls], ["Mix"])
+		self.assertFalse(any("takes no plant code" in t for _d, _n, t in site.comments))
+
 	def test_module_or_function_missing_skips_and_says_so(self):
 		for module, words in (("absent", "no plant defaults module"), ("no function", "no function")):
 			site = Site(module=module)
@@ -582,6 +595,35 @@ class TestTheSalesOrderAsErpnextReadsIt(unittest.TestCase):
 		said = " ".join(t for d, _n, t in site.comments if d == "BOM Formula")
 		self.assertIn("Sales Order SO-TEST-1 of the formula is not set on the order", said)
 		self.assertIn("item TEST-ITEM is not a line or a packed item of it", said)
+
+	def history(self, site):
+		"""The release's history comment on the formula and on the order."""
+		on_formula = [t for d, _n, t in site.comments if d == "BOM Formula" and "made by the app" in t]
+		on_order = [t for d, _n, t in site.comments if d == "Work Order"]
+		self.assertEqual((len(on_formula), len(on_order)), (1, 1))
+		return on_formula[0], on_order[0]
+
+	def test_the_history_names_the_sales_order_the_order_carries(self):
+		site = Site()
+		self.assertIsNone(site.run(formula(sales_order="SO-TEST-1"))["no_sales_order"])
+		for text in self.history(self.made(sales_order())):
+			self.assertIn("Kg, Sales Order SO-TEST-1.", text)
+			self.assertNotIn("no Sales Order set", text)
+
+	def test_the_history_says_no_sales_order_set_and_why(self):
+		for text in self.history(self.made(sales_order(items=("FG-1",)))):
+			self.assertIn(
+				"Kg, no Sales Order set (Sales Order SO-TEST-1 of the formula: item TEST-ITEM is not a line or a "
+				"packed item of it).",
+				text,
+			)
+			self.assertNotIn("Kg, Sales Order SO-TEST-1", text)
+
+	def test_the_history_of_a_formula_without_a_sales_order(self):
+		site = Site()
+		site.run(formula())
+		for text in self.history(site):
+			self.assertIn("Kg, no Sales Order set (the formula names none).", text)
 
 	def test_closed_on_hold_draft_or_no_delivery_orders_are_not_set(self):
 		for so, why in (

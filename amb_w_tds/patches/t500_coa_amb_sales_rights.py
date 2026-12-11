@@ -15,7 +15,8 @@ TWO PARTS, because a DocType's rights live in one of two tables:
    (`permission_manager.add` -> `permissions.add_permission`). For each of the two roles:
    - a Custom DocPerm row of COA AMB for the role at level 0, not "only if creator" (the key `add_permission` uses),
      is already there: it is left exactly as it is, whatever it ticks; one line says so;
-   - the Role does not exist on the site: nothing is added; one line says so;
+   - the Role does not exist on the site: nothing is added; one line says so. Only a direct `execute()` can reach
+     this: in a migrate the model sync has already created the Role;
    - else one Custom DocPerm row: level 0, Read, Write and Submit ticked, every other box 0 (Export included, which
      the field default would tick).
    With no Custom DocPerm for COA AMB it writes nothing and says the model's rows apply: it never writes the first
@@ -87,6 +88,8 @@ def execute():
 				f"{NAME}: {DOCTYPE} {role} level 0 is already there ({row.name}: {ticked(row)}); left as it is"
 			)
 		elif not frappe.db.exists("Role", role):
+			# a guard for a direct execute(): in a migrate the model sync of coa_amb.json runs first and creates a
+			# missing Role of its standard rows (make_module_and_roles), so this branch is not reached there
 			missing_role.append(role)
 			print(f"{NAME}: role {role} does not exist on this site; no row added for it")
 		else:

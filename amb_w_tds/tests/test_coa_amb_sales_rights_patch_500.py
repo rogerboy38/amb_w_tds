@@ -244,7 +244,8 @@ class TestASiteWithOtherCustomRowsOnly(unittest.TestCase):
 		self.assertEqual((result["custom"], result["added"]), (True, list(patch.ROLES)))
 		self.assertEqual(RealValidPerms.valid(rows, "Sales Manager"), [])
 
-	def test_a_missing_role_is_said_and_not_added(self):
+	def test_a_missing_role_in_a_direct_execute_is_said_and_not_added(self):
+		# a guard only: in a migrate the model sync creates the Role before the patch runs
 		site = Site(WITHOUT_THE_TWO, roles=("System Manager", "Sales Manager"))
 		result, said = site.run()
 		self.assertEqual(
