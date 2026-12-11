@@ -384,6 +384,7 @@ class TestGateWarning(unittest.TestCase):
 				mock.patch.object(BOMFormula, "_build_parameters", lambda s: [P]), \
 				mock.patch.object(BOMFormula, "_recompute_mix_totals", lambda s: None), \
 				mock.patch.object(BOMFormula, "save", lambda s, **k: None), \
+				mock.patch.object(BOMFormula, "check_permission", lambda s, *a, **k: None), \
 				mock.patch.object(BOMFormula, "set", lambda s, k, v=None, *a, **kw: s.__dict__.__setitem__(k, v)), \
 				mock.patch("amb_w_tds.amb_w_tds.doctype.bom_formula.bom_formula.engine.blend", lambda lots, params: {}), \
 				mock.patch("frappe.msgprint", msgprint):

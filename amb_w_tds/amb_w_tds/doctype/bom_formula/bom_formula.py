@@ -1,8 +1,9 @@
 import re
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 from amb_w_tds.formulation import engine  # imported, not duplicated
 
@@ -14,7 +15,19 @@ _METHOD_MAP = {
 }
 _CRITICAL_METHODS = {"hplus_avg", "worst_case", "all_pass"}   # pH / micro / qualitative are release-critical
 _DESCRIPTIVE = "DESCRIPTIVE — lab confirms"
+# TASKS-500 item A4: what a lab enters on a predicted row, and every stored field of such a row
+_MEASUREMENT_FIELDS = ("measured_value", "confirmed")
+_PREDICTED_ROW_FIELDS = (
+    "parameter", "predicted_value", "tds_min", "tds_max", "status", "computed_value", "blend_method", "uom",
+    "is_estimate", "requires_lab_measurement", "in_spec_estimate", "critical", "per_lot_pass",
+    "deviation_from_midpoint", "measured_value", "confirmed", "release_ok", "note",
+)
 _PASS_TOKENS = {"PASS", "NEGATIVE", "NEGATIVO", "AUSENTE", "ABSENT", "CONFORMS", "OK", "COMPLIES"}
+
+
+def _measurement_key(row):
+    """A predicted row's key across predictions: its parameter, or for an unresolved one its "UNRESOLVED: name"."""
+    return row.get("parameter") or row.get("computed_value") or ""
 
 
 def _num(v):
@@ -194,6 +207,9 @@ class BOMFormula(Document):
         result = build_release_bom(self)
         self.bom_liberada = result["bom"]
         self.flags.release_result = result
+        # TASKS-500 item A4: the draft Mix Work Order, behind its own switch (off: nothing is read or written)
+        from amb_w_tds.formulation.mix_order import make_mix_order
+        self.flags.mix_order_result = make_mix_order(self, result["bom"])
 
     def _stamp_cost_approval(self):
         """13.10.0: Calidad's authorization lives in the existing cost_approval /
@@ -277,6 +293,11 @@ class BOMFormula(Document):
     # ---- read-only preview: predict -> (lab measures) -> confirm ----
     @frappe.whitelist()
     def simulate_blend(self):
+        # TASKS-500 item A4: the method writes the formula, so it asks write first (any role with read could call
+        # it through the framework's method call), saves under the user's own rights, and keeps every measurement
+        # already entered (`_entered_measurements` / `_carry_measurement` / `_keep_unmatched`).
+        self.check_permission("write")
+        entered = self._entered_measurements()
         # 13.12.7: the parameters first -- their kind decides how each COA row is read.
         params = self._build_parameters()
         lots, lines_total, lines_with_coa = self._build_lots(params)
@@ -299,8 +320,9 @@ class BOMFormula(Document):
                    + (f" ({why})" if why else "")
                    if lines_total else "no Mix Input Lines — nothing predicted")
             self.prediction_note = msg
+            self._keep_unmatched(entered)
             self._recompute_mix_totals()
-            self.save(ignore_permissions=True)
+            self.save()
             frappe.msgprint(msg)
             return {"lines": lines_total, "lines_with_coa": lines_with_coa,
                     "parameters": len(params), "predicted_rows": 0, "note": msg,
@@ -310,8 +332,9 @@ class BOMFormula(Document):
             msg = "Set a TDS Target with parameter rows before simulating — nothing predicted."
             self.set("predicted_analytics", [])
             self.prediction_note = msg
+            self._keep_unmatched(entered)
             self._recompute_mix_totals()
-            self.save(ignore_permissions=True)
+            self.save()
             frappe.msgprint(msg)
             return {"lines": lines_total, "lines_with_coa": lines_with_coa,
                     "parameters": 0, "predicted_rows": 0, "note": msg,
@@ -393,7 +416,9 @@ class BOMFormula(Document):
                                                              f"for {', '.join(a['lots'])} ({a['mass_kg']:g} kg) — policy \"{policy}\"")
             if qp is None:
                 row["computed_value"] = f"UNRESOLVED: {name}"
+            self._carry_measurement(entered, row)
             self.append("predicted_analytics", row)
+        self._keep_unmatched(entered)
 
         self._recompute_mix_totals()
         res_txt = ", ".join(f"line {r['line']}={r['resolution']}"
@@ -401,7 +426,7 @@ class BOMFormula(Document):
         self.prediction_note = ("Estimates only — release requires measured values "
                                 "(21 CFR 111.75)"
                                 + (f" · COA source: {res_txt}" if res_txt else ""))
-        self.save(ignore_permissions=True)   # DRAFT only — never submit; no Batch AMB / COA / WO created
+        self.save()   # DRAFT only — never submit; no Batch AMB / COA / WO created
         if unresolved:
             frappe.msgprint("Parameters with no Quality Inspection Parameter master: "
                             + ", ".join(unresolved))
@@ -423,6 +448,38 @@ class BOMFormula(Document):
             "skipped_no_coa": list(getattr(self, "_skipped_no_coa", [])),
             "warning": warning,
         }
+
+    # ---- TASKS-500 item A4: a new prediction keeps the measurements already entered ----
+    def _entered_measurements(self):
+        """{row key: [stored rows]} of the predicted rows where a measurement was entered: a measured value, or
+        the confirmed tick. Read before the prediction is rebuilt."""
+        entered = {}
+        for r in self.get("predicted_analytics") or []:
+            if str(r.get("measured_value") or "").strip() == "" and not cint(r.get("confirmed")):
+                continue
+            entered.setdefault(_measurement_key(r), []).append(r)
+        return entered
+
+    @staticmethod
+    def _carry_measurement(entered, row):
+        """Copy the measurement of the stored row with the same key (parameter) onto the new `row`, once."""
+        stored = entered.get(_measurement_key(row))
+        if not stored:
+            return
+        old = stored.pop(0)
+        for field in _MEASUREMENT_FIELDS:
+            row[field] = old.get(field)
+
+    def _keep_unmatched(self, entered):
+        """A stored row with a measurement that the new prediction has no row for is kept as it was, with a note:
+        a measurement is never dropped by a new prediction."""
+        for rows in entered.values():
+            for old in rows:
+                kept = {field: old.get(field) for field in _PREDICTED_ROW_FIELDS}
+                note = _("Kept from the earlier prediction: a measurement was entered here and the new prediction has no row for it.")
+                kept["note"] = (old.get("note") + " — " + note) if old.get("note") else note
+                self.append("predicted_analytics", kept)
+            rows.clear()
 
     def _resolve_parameter(self, specification):
         """predicted_analytics.parameter is a Link; the engine speaks specification

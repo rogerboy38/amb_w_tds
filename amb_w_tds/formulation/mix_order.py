@@ -1,0 +1,288 @@
+"""TASKS-500 item A4: a released formula makes its own draft Mix Work Order, behind its own switch.
+
+SWITCH: the Check `release_creates_mix_work_order` on Formulation Settings ("Release makes the Mix Work Order"),
+default 0. With it off (or on a site whose Formulation Settings has no such field yet) `make_mix_order` reads the
+switch and nothing else: no right is asked, no record is read or written, no message is printed, the formula's
+"Work Order" field is not touched. The release then does exactly what it did before (release.py).
+
+WITH IT ON, on the transition Autorizado -> Liberado, after release.py has built (or reused) the BOM:
+
+1. THE RELEASE RIGHT is asked first, for the session user, on the formula: write on the formula
+   (`frappe.has_permission`, the framework's own question) AND a role that the active BOM Formula workflow allows on
+   a transition Autorizado -> Liberado. Without an active workflow, write on the formula is the right. The user
+   needs no right on Work Order: the app inserts the order for them (`ignore_permissions`) only after this check,
+   and says so in a comment on both documents. Without the right: no order, a comment on the formula.
+2. REUSE: the order already recorded in the formula's "Work Order" field is kept when it exists and is not
+   cancelled; nothing new is made.
+3. THE QUANTITY is the formula's lot size, "Batch Size (Kg)" (`batch_size_kg`, the field the Mix tab's Σkg check
+   compares the inputs with). With no lot size: no order, a comment on the formula.
+4. AN OPEN ORDER MADE BY A PLAN: when the formula names a Sales Order and the item already has a Work Order made by a
+   Production Plan (`production_plan` set) for that Sales Order that is not cancelled, completed or closed, no
+   second order is made: a comment on the formula names the open orders and leaves the decision to Planning; the
+   formula's "Work Order" field stays empty.
+5. THE ORDER: one Work Order, docstatus 0 (draft): item = the formula's product, quantity = the lot size, BOM = the
+   released one, company = the BOM's, Sales Order = the formula's (if any), plant = Mix (`set_mix_plant`). Then the
+   warehouse app's public function `apply_plant_defaults(work_order, reason)` is called on the NEW order before
+   it is inserted, through a guarded import: warehouses, project and "Skip Material Transfer" come from it; if the
+   app is not installed on the site or the function is missing, it is skipped and the formula says so. The order is
+   inserted (ERPNext's own Work Order validation runs) and recorded in the formula's "Work Order" field. It is never
+   submitted and never scheduled: Planning does that.
+6. A FAILURE of the insert (for example ERPNext refusing the Sales Order) is rolled back to a savepoint, its message
+   is taken back, and the formula says why no order was made. The release itself stands: the BOM is the release,
+   the order is a convenience behind a switch.
+"""
+
+import importlib
+
+import frappe
+from frappe import _
+from frappe.utils import cint, flt
+
+SETTINGS = "Formulation Settings"
+SWITCH = "release_creates_mix_work_order"
+FORMULA = "BOM Formula"
+WORK_ORDER = "Work Order"
+FROM_STATE = "Autorizado"
+RELEASED = "Liberado"
+#: the warehouse app (A3) and its public function
+WAREHOUSE_APP = "rnd_warehouse_management"
+PLANT_DEFAULTS_MODULE = "rnd_warehouse_management.rnd_warehouse_management.plan_defaults"
+PLANT_DEFAULTS_FUNCTION = "apply_plant_defaults"
+#: Work Order statuses that are no longer open
+CLOSED_STATUSES = ("Completed", "Closed", "Cancelled")
+#: the Mix plant: its digit in the lot number (golden number "P", 1 = Mix)
+MIX_DIGIT = "1"
+MIX_WORD = "mix"
+#: the two plant fields the lot app reads on a Work Order (batch_amb.py, the plant of the lot number): a Link to
+#: Production Plant AMB and a Data plant code. Neither is shipped by these apps; each is set only where it exists.
+PLANT_LINK_FIELD = "production_plant_amb"
+PLANT_CODE_FIELD = "custom_plant_code"
+PLANT_DOCTYPE = "Production Plant AMB"
+
+
+def switch_on():
+	"""True only when Formulation Settings has the switch field and it is ticked."""
+	if not frappe.get_meta(SETTINGS).has_field(SWITCH):
+		return False
+	return bool(cint(frappe.db.get_single_value(SETTINGS, SWITCH)))
+
+
+def holds_release_right(formula, user=None):
+	"""Write on the formula, and a role the active workflow allows from Autorizado to Liberado."""
+	user = user or frappe.session.user
+	if not frappe.has_permission(FORMULA, "write", doc=formula, user=user):
+		return False
+	from frappe.model.workflow import get_workflow_name
+
+	workflow_name = get_workflow_name(FORMULA)
+	if not workflow_name:
+		return True
+	roles = set(frappe.get_roles(user))
+	workflow = frappe.get_cached_doc("Workflow", workflow_name)
+	return any(
+		row.state == FROM_STATE and row.next_state == RELEASED and row.allowed in roles
+		for row in workflow.transitions
+	)
+
+
+def recorded_order(formula):
+	"""The order recorded on the formula, when it exists and is not cancelled; else None."""
+	name = formula.get("work_order")
+	if not name:
+		return None
+	docstatus = frappe.db.get_value(WORK_ORDER, name, "docstatus")
+	if docstatus is None or cint(docstatus) == 2:
+		return None
+	return name
+
+
+def open_plan_orders(item, sales_order):
+	"""Open Work Orders made by a Production Plan for this item and Sales Order (none without a Sales Order)."""
+	if not sales_order:
+		return []
+	return frappe.get_all(
+		WORK_ORDER,
+		filters={
+			"production_item": item,
+			"sales_order": sales_order,
+			"production_plan": ["is", "set"],
+			"docstatus": ["<", 2],
+			"status": ["not in", list(CLOSED_STATUSES)],
+		},
+		pluck="name",
+		order_by="creation asc",
+	)
+
+
+def mix_plant_record():
+	"""The one Production Plant AMB record of the Mix plant (plant id starting with 1, or "Mix" in its name);
+	None when there is none or more than one."""
+	found = []
+	for row in frappe.get_all(PLANT_DOCTYPE, fields=["name", "production_plant_id", "production_plant_name"]):
+		plant_id = str(row.get("production_plant_id") or "").strip()
+		words = f"{row.get('name') or ''} {row.get('production_plant_name') or ''}".lower()
+		if plant_id[:1] == MIX_DIGIT or MIX_WORD in words:
+			found.append(row.name)
+	return found[0] if len(found) == 1 else None
+
+
+def set_mix_plant(work_order):
+	"""Set plant Mix on the fields the Work Order has. Returns (fields set, what could not be set)."""
+	meta = frappe.get_meta(WORK_ORDER)
+	done, missing = [], []
+	if meta.has_field(PLANT_LINK_FIELD):
+		plant = mix_plant_record()
+		if plant:
+			work_order.set(PLANT_LINK_FIELD, plant)
+			done.append(PLANT_LINK_FIELD)
+		else:
+			missing.append(_("no single {0} record of the Mix plant").format(_(PLANT_DOCTYPE)))
+	if meta.has_field(PLANT_CODE_FIELD):
+		work_order.set(PLANT_CODE_FIELD, MIX_DIGIT)
+		done.append(PLANT_CODE_FIELD)
+	if not done and not missing:
+		missing.append(_("the Work Order has no plant field"))
+	return done, missing
+
+
+def plant_defaults_function():
+	"""(the warehouse app's apply_plant_defaults, None) or (None, why it is not there)."""
+	if WAREHOUSE_APP not in frappe.get_installed_apps():
+		return None, _("the warehouse app is not installed on this site")
+	try:
+		module = importlib.import_module(PLANT_DEFAULTS_MODULE)
+	except ImportError:
+		return None, _("the warehouse app has no plant defaults module")
+	function = getattr(module, PLANT_DEFAULTS_FUNCTION, None)
+	if not callable(function):
+		return None, _("the warehouse app has no function {0}").format(PLANT_DEFAULTS_FUNCTION)
+	return function, None
+
+
+def _comment(doctype, name, text):
+	from amb_w_tds.formulation.release import _comment as comment
+
+	comment(doctype, name, text)
+
+
+def _say(formula, text, indicator="orange"):
+	"""One comment on the formula and the same sentence to the user."""
+	_comment(FORMULA, formula.name, text)
+	frappe.msgprint(text, indicator=indicator)
+
+
+def build_order(formula, bom, qty, reason):
+	"""The new, unsaved Work Order and the notes to give: (doc, plant fields, defaults fields, notes)."""
+	work_order = frappe.new_doc(WORK_ORDER)
+	work_order.update(
+		{
+			"production_item": formula.get("product_sku"),
+			"bom_no": bom,
+			"qty": qty,
+			"company": frappe.db.get_value("BOM", bom, "company"),
+		}
+	)
+	if formula.get("sales_order"):
+		work_order.sales_order = formula.get("sales_order")
+	notes = []
+	plant_fields, plant_missing = set_mix_plant(work_order)
+	if plant_missing:
+		notes.append(_("plant Mix not set: {0}").format("; ".join(plant_missing)))
+	function, why = plant_defaults_function()
+	defaults_fields = None
+	if function is None:
+		notes.append(_("warehouses and project not set by the plant defaults: {0}").format(why))
+	else:
+		defaults_fields = list(function(work_order, reason) or [])
+	return work_order, plant_fields, defaults_fields, notes
+
+
+def make_mix_order(formula, bom):
+	"""Called by the formula's controller on the transition to Liberado, after the BOM. Returns {"path": ...}:
+	off, refused, reused, no_quantity, plan_order_open, failed or created."""
+	if not switch_on():
+		return {"path": "off"}
+	user = frappe.session.user
+	if not holds_release_right(formula, user):
+		_say(
+			formula,
+			_(
+				"Release of {0}: no Work Order was made. User {1} does not hold the release right on the formula."
+			).format(formula.name, user),
+		)
+		return {"path": "refused"}
+	kept = recorded_order(formula)
+	if kept:
+		_comment(
+			FORMULA,
+			formula.name,
+			_(
+				"Release of {0}: the Work Order {1} recorded on the formula is kept; no new order was made."
+			).format(formula.name, kept),
+		)
+		return {"path": "reused", "work_order": kept}
+	qty = flt(formula.get("batch_size_kg"))
+	if qty <= 0:
+		_say(
+			formula,
+			_(
+				"Release of {0}: no Work Order was made. The formula has no lot size (Batch Size (Kg))."
+			).format(formula.name),
+		)
+		return {"path": "no_quantity"}
+	item = formula.get("product_sku")
+	open_orders = open_plan_orders(item, formula.get("sales_order"))
+	if open_orders:
+		_say(
+			formula,
+			_(
+				"Release of {0}: no Work Order was made. Item {1} already has an open Work Order made by a Production "
+				"Plan for Sales Order {2}: {3}. Planning decides whether it should use the released BOM {4}."
+			).format(formula.name, item, formula.get("sales_order"), ", ".join(open_orders), bom),
+		)
+		return {"path": "plan_order_open", "open_orders": open_orders}
+
+	reason = _("release of {0} {1}").format(_(FORMULA), formula.name)
+	frappe.db.savepoint("mix_order_insert")
+	mark = len(frappe.message_log)
+	try:
+		work_order, plant_fields, defaults_fields, notes = build_order(formula, bom, qty, reason)
+		work_order.flags.ignore_permissions = True
+		work_order.insert()
+	except frappe.ValidationError as e:
+		frappe.db.rollback(save_point="mix_order_insert")
+		del frappe.message_log[mark:]
+		_say(
+			formula,
+			_("Release of {0}: the Work Order could not be made: {1}. The release itself stands.").format(
+				formula.name, frappe.utils.strip_html(str(e))
+			),
+		)
+		return {"path": "failed", "error": str(e)}
+
+	formula.work_order = work_order.name
+	text = _(
+		"Release of {0}: draft Work Order {1} made by the app for {2}, after checking the release right of {2} on "
+		"the formula. Item {3}, BOM {4}, quantity {5} Kg, Sales Order {6}. It is not submitted or scheduled: "
+		"Planning does that."
+	).format(formula.name, work_order.name, user, item, bom, qty, formula.get("sales_order") or _("none"))
+	_comment(FORMULA, formula.name, text)
+	set_fields = plant_fields + (defaults_fields or [])
+	_comment(
+		WORK_ORDER,
+		work_order.name,
+		text
+		+ " "
+		+ _("Fields set: {0}.").format(", ".join(set_fields) if set_fields else _("none"))
+		+ "".join(" " + note + "." for note in notes),
+	)
+	for note in notes:
+		_say(formula, _("Release of {0}, Work Order {1}: {2}.").format(formula.name, work_order.name, note))
+	frappe.msgprint(text, indicator="green", alert=True)
+	return {
+		"path": "created",
+		"work_order": work_order.name,
+		"plant_fields": plant_fields,
+		"defaults_fields": defaults_fields,
+		"notes": notes,
+	}

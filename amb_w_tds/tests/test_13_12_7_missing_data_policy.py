@@ -141,6 +141,7 @@ class TestReaderAndPreview(unittest.TestCase):
                 mock.patch.object(BOMFormula, "_build_parameters", lambda s: [AS]), \
                 mock.patch.object(BOMFormula, "_recompute_mix_totals", lambda s: None), \
                 mock.patch.object(BOMFormula, "save", lambda s, **k: None), \
+                mock.patch.object(BOMFormula, "check_permission", lambda s, *a, **k: None), \
                 mock.patch.object(BOMFormula, "set", lambda s, k, v=None, *a, **kw: s.__dict__.__setitem__(k, v)), \
                 mock.patch.object(BOMFormula, "append", lambda s, k, row: appended.append(row)), \
                 mock.patch("frappe.msgprint", mock.Mock()):
