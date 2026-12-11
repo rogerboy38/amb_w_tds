@@ -61,7 +61,11 @@ class TestTheWorkflowAndThePermissionAgree(unittest.TestCase):
 
 	def test_the_other_rows_are_as_they_were(self):
 		permissions = doctype_permissions("coa_amb")
-		self.assertEqual(sorted(permissions), ["Quality Inspector", "Quality Manager", "System Manager"])
+		# TASKS-500 item A5: the two rows of the share's Sales roles came after this task
+		self.assertEqual(
+			sorted(permissions),
+			["Marketing Manager", "Quality Inspector", "Quality Manager", "Sales Manager", "System Manager"],
+		)
 		self.assertEqual(permissions["System Manager"]["cancel"], 1)
 		self.assertEqual(permissions["Quality Inspector"]["cancel"], 0)
 
@@ -84,12 +88,15 @@ class TestTheWorkflowAndThePermissionAgree(unittest.TestCase):
 					"Quality Manager", "read write create submit cancel amend print email export report share"
 				),
 				"Quality Inspector": row("Quality Inspector", "read write create print report"),
+				# TASKS-500 item A5 (owner's ruling 5): the share's two Sales roles, Read, Write and Submit only
+				"Sales Manager": row("Sales Manager", "read write submit"),
+				"Marketing Manager": row("Marketing Manager", "read write submit"),
 			},
 		)
 		with open(
 			os.path.join(PKG, "amb_w_tds", "doctype", "coa_amb", "coa_amb.json"), encoding="utf-8"
 		) as f:
-			self.assertEqual(len(json.load(f)["permissions"]), 3)  # and no row at another level
+			self.assertEqual(len(json.load(f)["permissions"]), 5)  # and no row at another level
 
 	def test_the_fixture_of_custom_permissions_ships_no_row_for_the_customer_certificate(self):
 		"""A site's custom rows for a DocType replace the DocType's own. The app ships none for COA AMB: one shipped

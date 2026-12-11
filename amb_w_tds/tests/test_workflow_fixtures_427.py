@@ -7,8 +7,8 @@
   workflow module, unchanged, over the fixture.
 - Every Workflow State and Workflow Action Master the two workflows name is shipped, and is in the export filter of
   `hooks.py` (a re-export would otherwise write it out of the fixture); the state field of each certificate exists.
-- What the app's own permissions give the roles of the share on COA AMB (nothing, for the two that are not
-  Quality's: the site's permission set must), and what Frappe does with a fixture at a migrate (it imports it again,
+- What the app's own permissions give the roles of the share on COA AMB (TASKS-500 A5: Read, Write and Submit to
+  the two that are not Quality's, as standard rows), and what Frappe does with a fixture at a migrate (it imports it again,
   forced, every time)."""
 
 import inspect
@@ -325,18 +325,19 @@ class TestWhatTheAppsPermissionsGiveTheShareRoles(unittest.TestCase):
 			'self.check_permission("submit")', inspect.getsource(Document.check_docstatus_transition)
 		)
 
-	def test_the_doctype_gives_them_to_the_quality_manager_only(self):
+	def test_the_doctype_gives_the_three_roles_of_the_share_read_write_and_submit(self):
 		with open(
 			os.path.join(PKG, "amb_w_tds", "doctype", "coa_amb", "coa_amb.json"), encoding="utf-8"
 		) as f:
 			permissions = {p["role"]: p for p in json.load(f)["permissions"] if not p.get("permlevel")}
-		self.assertEqual(sorted(permissions), ["Quality Inspector", QM, "System Manager"])
+		self.assertEqual(sorted(permissions), [MM, "Quality Inspector", QM, SM, "System Manager"])
 		self.assertEqual([permissions[QM].get(p) for p in ("read", "write", "submit")], [1, 1, 1])
-		# Sales Manager and Marketing Manager have no row: on a site without permission rows of its own for COA AMB
-		# they are not offered the share; the sites carry their own rows (Role Permission Manager), which must
-		# give the two roles Read, Write and Submit
-		self.assertNotIn(SM, permissions)
-		self.assertNotIn(MM, permissions)
+		# TASKS-500 item A5 (owner's ruling 5): Sales Manager and Marketing Manager are standard rows with Read, Write
+		# and Submit and nothing else, so a site without permission rows of its own for COA AMB offers them the share;
+		# a site with its own rows (Role Permission Manager) gets them from the patch t500_coa_amb_sales_rights
+		for role in (SM, MM):
+			held = sorted(p for p, v in permissions[role].items() if v == 1)
+			self.assertEqual(held, ["read", "submit", "write"], role)
 
 	def test_the_app_ships_no_custom_permission_row_for_the_customer_certificate(self):
 		"""One shipped row would replace the DocType's rows on a site that has none of its own; not asked for."""
