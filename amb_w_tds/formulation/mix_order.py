@@ -53,8 +53,9 @@ CLOSED_STATUSES = ("Completed", "Closed", "Cancelled")
 #: the Mix plant: its digit in the lot number (golden number "P", 1 = Mix)
 MIX_DIGIT = "1"
 MIX_WORD = "mix"
-#: the two plant fields the lot app reads on a Work Order (batch_amb.py, the plant of the lot number): a Link to
-#: Production Plant AMB and a Data plant code. Neither is shipped by these apps; each is set only where it exists.
+#: the two plant fields the lot app reads on a Work Order (batch_amb.py, the plant of the lot number): the Link to
+#: Production Plant AMB (a site field no app ships) and the Data "Plant Code" (shipped as a Custom Field by the lot and
+#: warehouse apps' fixtures). Each is set only where the site's Work Order has it.
 PLANT_LINK_FIELD = "production_plant_amb"
 PLANT_CODE_FIELD = "custom_plant_code"
 PLANT_DOCTYPE = "Production Plant AMB"
