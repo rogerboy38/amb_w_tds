@@ -13,8 +13,14 @@ released formula, so a Work Order can use it (formula -> BOM -> Work Order -> pr
   were tagged by hand) are never searched, reused or touched.
 - 13.11.2: the BOM is named explicitly BOM-<item>-NNN counting amended BOMs (formulation/bom_naming.py;
   ERPNext's own picker skips amendments and collided: "Duplicate Name: BOM BOM-0307-006"), with one
-  retry. It becomes the item's default ("first plan"; this reverses 13.11.0's is_default = 0): ERPNext's
-  manage_default_bom unticks the previous default on submit, and the demotion is logged.
+  retry.
+- The default BOM (owner's ruling 157, which replaces 13.11.2's "the release becomes the default"): when the
+  item already has a submitted, active default BOM (the planning BOM), the released BOM is inserted with
+  is_default = 0 and the default stays where it is. ERPNext's manage_default_bom (16.17.0, bom.py:670-692)
+  then leaves the other BOMs and the Item's default_bom alone: its middle branch finds a submitted default,
+  its last branch writes is_default = 0 on the new BOM only and clears the Item's default_bom only if it named
+  the new BOM. When the item has no such default, the released BOM is inserted with is_default = 1, as at
+  13.11.2. Either way the release checks the outcome after the submit and the formula and the BOM say it.
 - Permissions: the builder runs with ignore_permissions, and is only called from the
   controller on the workflow transition to "Liberado", which Frappe's workflow allows only
   to the role on that transition. No general BOM create/submit right is granted.
@@ -116,36 +122,50 @@ def _insert_named(doc_dict, item):
 					title=_("Liberación rechazada"))
 
 
+def _submitted_defaults(item):
+	"""The submitted BOMs of the item ticked as default (any active state), as 13.11.2 read them."""
+	return frappe.get_all("BOM", filters={"item": item, "is_default": 1, "docstatus": 1}, pluck="name")
+
+
 def build_release_bom(formula):
 	"""Return {"bom", "path": "reused" | "built", ...}. Called on the transition to Liberado.
 
-	13.11.2: the BOM is named explicitly BOM-<item>-NNN counting amended BOMs (bom_naming), and the
-	released BOM becomes the item's default ("first plan"): ERPNext's own manage_default_bom unticks
-	the previous default on submit; the demotion is logged on the formula and on the new BOM. The
-	reuse path never touches defaults, so a planner's later choice is never overridden."""
+	The BOM is named explicitly BOM-<item>-NNN counting amended BOMs (bom_naming). Ruling 157: when the item
+	already has a submitted, active default BOM, the released BOM is NOT the default (is_default = 0) and the
+	check after the submit is that nothing moved: the same submitted defaults and the same Item default_bom as
+	before. With no such default the released BOM becomes the default (is_default = 1) and must be the only
+	submitted default, as at 13.11.2. The reuse path never touches defaults."""
 	if _reusable(formula.get("bom_liberada")):
 		return {"bom": formula.get("bom_liberada"), "path": "reused"}
 	product, total_kg, rows = plan_bom(formula)
 	previous_default = _current_default(product)
+	if previous_default:
+		defaults_before = _submitted_defaults(product)
+		item_default_before = frappe.db.get_value("Item", product, "default_bom")
 	bom, attempt = _insert_named({
 		"doctype": "BOM",
 		"item": product,
 		"quantity": total_kg,
 		"is_active": 1,
-		"is_default": 1,
+		"is_default": 0 if previous_default else 1,
 		"bom_formula": formula.name,
 		"rm_cost_as_per": "Valuation Rate",
 		"items": [{"item_code": item, "qty": kg, "uom": KG} for item, kg, _idx in rows],
 	}, product)
-	defaults = frappe.get_all("BOM", filters={"item": product, "is_default": 1, "docstatus": 1}, pluck="name")
-	if defaults != [bom.name]:
-		frappe.throw(_("La BOM liberada {0} no quedó como única predeterminada de {1} ({2}).").format(
-			bom.name, product, ", ".join(defaults) or "ninguna"), title=_("Liberación rechazada"))
-	if previous_default and previous_default != bom.name:
-		text = _("Liberación de {0}: {1} es ahora la BOM predeterminada de {2}; la predeterminada anterior era {3} "
-			"y fue desmarcada por la liberación (un planificador puede volver a marcarla).").format(
+	defaults = _submitted_defaults(product)
+	if previous_default:
+		item_default = frappe.db.get_value("Item", product, "default_bom")
+		if sorted(defaults) != sorted(defaults_before) or item_default != item_default_before:
+			frappe.throw(_("La BOM liberada {0} habría cambiado la BOM predeterminada de {1} (era {2}, quedaría {3}); "
+				"no se liberó.").format(bom.name, product, previous_default, ", ".join(defaults) or "ninguna"),
+				title=_("Liberación rechazada"))
+		text = _("Liberación de {0}: {1} es la BOM liberada, pero no es la predeterminada de {2}; "
+			"la BOM de planeación {3} sigue siendo la predeterminada.").format(
 			formula.name, bom.name, product, previous_default)
 	else:
+		if defaults != [bom.name]:
+			frappe.throw(_("La BOM liberada {0} no quedó como única predeterminada de {1} ({2}).").format(
+				bom.name, product, ", ".join(defaults) or "ninguna"), title=_("Liberación rechazada"))
 		text = _("Liberación de {0}: {1} es ahora la BOM predeterminada de {2} (no había una predeterminada).").format(
 			formula.name, bom.name, product)
 	_comment("BOM Formula", formula.name, text)
