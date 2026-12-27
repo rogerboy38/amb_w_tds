@@ -15,7 +15,7 @@ released formula, so a Work Order can use it (formula -> BOM -> Work Order -> pr
   ERPNext's own picker skips amendments and collided: "Duplicate Name: BOM BOM-0307-006"), with one
   retry.
 - The default BOM (owner's ruling 157, which replaces 13.11.2's "the release becomes the default"): when the
-  item already has a submitted, active default BOM (the planning BOM), the released BOM is inserted with
+  item already has a submitted, active default BOM (a planning BOM or an earlier release), the released BOM is inserted with
   is_default = 0 and the default stays where it is. ERPNext's manage_default_bom (16.17.0, bom.py:670-692)
   then leaves the other BOMs and the Item's default_bom alone: its middle branch finds a submitted default,
   its last branch writes is_default = 0 on the new BOM only and clears the Item's default_bom only if it named
@@ -156,11 +156,10 @@ def build_release_bom(formula):
 	if previous_default:
 		item_default = frappe.db.get_value("Item", product, "default_bom")
 		if sorted(defaults) != sorted(defaults_before) or item_default != item_default_before:
-			frappe.throw(_("La BOM liberada {0} habría cambiado la BOM predeterminada de {1} (era {2}, quedaría {3}); "
-				"no se liberó.").format(bom.name, product, previous_default, ", ".join(defaults) or "ninguna"),
-				title=_("Liberación rechazada"))
+			frappe.throw(_("La BOM liberada {0} cambiaba la BOM predeterminada de {1}, que debe seguir siendo {2}; "
+				"no se liberó.").format(bom.name, product, previous_default), title=_("Liberación rechazada"))
 		text = _("Liberación de {0}: {1} es la BOM liberada, pero no es la predeterminada de {2}; "
-			"la BOM de planeación {3} sigue siendo la predeterminada.").format(
+			"la predeterminada sigue siendo {3}.").format(
 			formula.name, bom.name, product, previous_default)
 	else:
 		if defaults != [bom.name]:
