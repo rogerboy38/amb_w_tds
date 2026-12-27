@@ -31,15 +31,10 @@ _MISSING = object()
 BUILD_RELEASE_BOM = rel.build_release_bom
 
 #: the two comments, word for word (the same sentence on the formula and on the BOM)
-KEPT = (
-	"Liberación de {0}: {1} es la BOM liberada, pero no es la predeterminada de {2}; "
-	"la BOM de planeación {3} sigue siendo la predeterminada."
-)
+KEPT = "Liberación de {0}: {1} es la BOM liberada, pero no es la predeterminada de {2}; la predeterminada sigue siendo {3}."
 NONE_BEFORE = "Liberación de {0}: {1} es ahora la BOM predeterminada de {2} (no había una predeterminada)."
 #: the refusals after the submit, word for word
-MOVED = (
-	"La BOM liberada {0} habría cambiado la BOM predeterminada de {1} (era {2}, quedaría {3}); no se liberó."
-)
+MOVED = "La BOM liberada {0} cambiaba la BOM predeterminada de {1}, que debe seguir siendo {2}; no se liberó."
 NOT_ONLY = "La BOM liberada {0} no quedó como única predeterminada de {1} ({2})."
 
 
@@ -311,7 +306,7 @@ class TestItemWithADefault(unittest.TestCase):
 		text = KEPT.format("FORMULA-T575-1", new, PRODUCT, PLANNING)
 		self.assertEqual(text, (
 			"Liberación de FORMULA-T575-1: BOM-TEST-0803-V1-002 es la BOM liberada, pero no es la predeterminada de "
-			"TEST-0803-V1; la BOM de planeación BOM-TEST-0803-V1-001 sigue siendo la predeterminada."
+			"TEST-0803-V1; la predeterminada sigue siendo BOM-TEST-0803-V1-001."
 		))
 		self.assertEqual(store.comments, [("BOM Formula", "FORMULA-T575-1", text), ("BOM", new, text)])
 
@@ -325,7 +320,11 @@ class TestItemWithADefault(unittest.TestCase):
 		store = Store(boms=[bom_row(PLANNING, is_default=1)], item_default=PLANNING, after_submit=promote)
 		with self.assertRaises(frappe.ValidationError) as cm:
 			store.release(formula())
-		self.assertEqual(str(cm.exception), MOVED.format(f"BOM-{PRODUCT}-002", PRODUCT, PLANNING, f"BOM-{PRODUCT}-002"))
+		self.assertEqual(str(cm.exception), MOVED.format(f"BOM-{PRODUCT}-002", PRODUCT, PLANNING))
+		self.assertEqual(str(cm.exception), (
+			"La BOM liberada BOM-TEST-0803-V1-002 cambiaba la BOM predeterminada de TEST-0803-V1, que debe seguir "
+			"siendo BOM-TEST-0803-V1-001; no se liberó."
+		))
 		self.assertEqual(store.comments, [])
 
 	def test_the_item_default_moving_alone_fails_the_release(self):
@@ -335,7 +334,7 @@ class TestItemWithADefault(unittest.TestCase):
 		store = Store(boms=[bom_row(PLANNING, is_default=1)], item_default=PLANNING, after_submit=repoint)
 		with self.assertRaises(frappe.ValidationError) as cm:
 			store.release(formula())
-		self.assertEqual(str(cm.exception), MOVED.format(f"BOM-{PRODUCT}-002", PRODUCT, PLANNING, PLANNING))
+		self.assertEqual(str(cm.exception), MOVED.format(f"BOM-{PRODUCT}-002", PRODUCT, PLANNING))
 
 	def test_an_item_default_that_already_differs_is_left_as_it_was(self):
 		# the check is "nothing moved", not "the Item names the planning BOM": a drifted Item default is no refusal
@@ -369,6 +368,30 @@ class TestItemWithoutADefault(unittest.TestCase):
 		self.assertEqual((store.is_default(PLANNING), store.is_default(new)), (0, 1))
 		self.assertEqual(store.items[PRODUCT].default_bom, new)
 
+	def test_a_draft_bom_ticked_default_is_no_default(self):
+		# bom.json defaults is_default to 1, so drafts usually carry the flag: only a SUBMITTED default counts
+		store = Store(boms=[bom_row("BOM-DRAFT", is_default=1, docstatus=0)], item_default=None)
+		result = store.release(formula())
+		new = result["bom"]
+		self.assertIsNone(result["previous_default"])
+		self.assertEqual(store.inserted[0]["is_default"], 1)
+		self.assertEqual(store.is_default(new), 1)
+		self.assertEqual(store.items[PRODUCT].default_bom, new)
+		self.assertEqual(store.comments[0][2], NONE_BEFORE.format("FORMULA-T575-1", new, PRODUCT))
+
+	def test_a_default_of_another_item_is_no_default(self):
+		store = Store(boms=[bom_row("BOM-OTHER-001", item=OTHER, is_default=1)], item_default=None)
+		store.items[OTHER] = frappe._dict(default_bom="BOM-OTHER-001", stock_uom="Kg")
+		result = store.release(formula())
+		new = result["bom"]
+		self.assertIsNone(result["previous_default"])
+		self.assertEqual(store.inserted[0]["is_default"], 1)
+		self.assertEqual(store.is_default(new), 1)
+		self.assertEqual(store.items[PRODUCT].default_bom, new)
+		# the other item is not touched
+		self.assertEqual(store.is_default("BOM-OTHER-001"), 1)
+		self.assertEqual(store.items[OTHER].default_bom, "BOM-OTHER-001")
+
 	def test_a_non_default_bom_of_the_item_stays_as_it_is(self):
 		store = Store(boms=[bom_row("BOM-OLD", is_default=0)])
 		new = store.release(formula())["bom"]
@@ -400,15 +423,20 @@ class TestReusePath(unittest.TestCase):
 		self.assertEqual(store.release(formula(bom_liberada="BOM-RELEASED"))["path"], "reused")
 		self.assertEqual(store.writes, [])
 
-	def test_a_cancelled_or_inactive_recorded_bom_is_built_again_under_the_rule(self):
-		store = Store(
-			boms=[bom_row(PLANNING, is_default=1), bom_row("BOM-GONE", is_default=0, docstatus=2)],
-			item_default=PLANNING,
-		)
-		result = store.release(formula(bom_liberada="BOM-GONE"))
+	def rebuilt(self, recorded):
+		store = Store(boms=[bom_row(PLANNING, is_default=1), recorded], item_default=PLANNING)
+		result = store.release(formula(bom_liberada=recorded.name))
 		self.assertEqual(result["path"], "built")
+		self.assertNotEqual(result["bom"], recorded.name)
 		self.assertEqual(store.is_default(result["bom"]), 0)
 		self.assertEqual(store.items[PRODUCT].default_bom, PLANNING)
+
+	def test_a_cancelled_recorded_bom_is_built_again_under_the_rule(self):
+		self.rebuilt(bom_row("BOM-GONE", is_default=0, docstatus=2))
+
+	def test_an_inactive_submitted_recorded_bom_is_built_again_under_the_rule(self):
+		# _reusable asks docstatus 1 AND is_active: a submitted BOM a planner deactivated is not reused
+		self.rebuilt(bom_row("BOM-INACTIVE", is_default=0, is_active=0, docstatus=1))
 
 
 class TestASecondFormulaForTheSameItem(unittest.TestCase):
@@ -429,6 +457,12 @@ class TestASecondFormulaForTheSameItem(unittest.TestCase):
 		self.assertEqual([store.is_default(n) for n in (first, second)], [1, 0])
 		self.assertEqual(store.items[PRODUCT].default_bom, first)
 		self.assertEqual(store.comments[-1], ("BOM", second, KEPT.format("FORMULA-T575-2", second, PRODUCT, first)))
+		# the kept default is an earlier RELEASE here: the sentence names it without calling it a planning BOM
+		self.assertEqual(store.comments[-1][2], (
+			"Liberación de FORMULA-T575-2: BOM-TEST-0803-V1-002 es la BOM liberada, pero no es la predeterminada de "
+			"TEST-0803-V1; la predeterminada sigue siendo BOM-TEST-0803-V1-001."
+		))
+		self.assertNotIn("planeación", store.comments[-1][2])
 
 
 # ---- the draft Mix Work Order takes the released BOM ----
